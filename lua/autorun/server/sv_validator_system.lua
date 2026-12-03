@@ -261,13 +261,16 @@ function VS.SetPermission(ply, ent, id, targetSteamID, right, enabled)
     for _, entry in ipairs(ent._Validators or {}) do
         if entry.id == id then
             if entry.owner ~= ply:SteamID() and not ply:IsSuperAdmin() then return false end
+            local previousPermissions = table.Copy(entry.permissions or {})
             entry.permissions = entry.permissions or {}
             entry.permissions[targetSteamID] = entry.permissions[targetSteamID] or {}
             entry.permissions[targetSteamID][right] = enabled == true
             if not entry.permissions[targetSteamID].edit and not entry.permissions[targetSteamID].delete then
                 entry.permissions[targetSteamID] = nil
             end
-            return Save(ent)
+            local saved = Save(ent)
+            if not saved then entry.permissions = previousPermissions end
+            return saved
         end
     end
     return false
