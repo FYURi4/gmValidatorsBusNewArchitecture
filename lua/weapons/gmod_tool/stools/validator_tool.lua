@@ -888,6 +888,7 @@ if SERVER then
     end
 
     local function GetMainVehicle(ent)
+        if not IsValid(ent) then return nil end
         if IsValid(ent.SVASMainVehicle) then
             return ent.SVASMainVehicle
         end
@@ -907,6 +908,22 @@ if SERVER then
         end
         
         return ent
+    end
+
+    local function CanManageValidators(ply, vehicle)
+        if not IsValid(ply) or not ply:IsPlayer() or not ply:IsSuperAdmin() then return false end
+        if not IsValid(vehicle) then return false end
+        return ply:GetPos():DistToSqr(vehicle:GetPos()) <= 256 * 256
+    end
+
+    local function IsFiniteCoordinate(value)
+        return isnumber(value) and value == value and value > -100000 and value < 100000
+    end
+
+    local function IsValidTransform(pos, ang)
+        return isvector(pos) and isangle(ang)
+            and IsFiniteCoordinate(pos.x) and IsFiniteCoordinate(pos.y) and IsFiniteCoordinate(pos.z)
+            and IsFiniteCoordinate(ang.p) and IsFiniteCoordinate(ang.y) and IsFiniteCoordinate(ang.r)
     end
 
     local function GetValidatorModelSize(modelName)
@@ -1099,16 +1116,17 @@ if SERVER then
         local target = net.ReadString() or "vehicle"
         
         local mainVehicle = GetMainVehicle(vehicle)
-        if not IsValid(mainVehicle) then return end
-        
+        if not CanManageValidators(ply, mainVehicle) then return end
+        if target ~= "vehicle" and target ~= "trailer" then return end
+
         local targetEnt = mainVehicle
         if target == "trailer" then
             local trailer = mainVehicle.SVASTrailer or FindTrailer(mainVehicle)
-            if IsValid(trailer) then
-                targetEnt = trailer
-            end
+            if not IsValid(trailer) then return end
+            targetEnt = trailer
         end
-        
+
+        if modelName ~= "aqsi_cube" and modelName ~= "bm20" then return end
         local bounds = CalculateValidatorBounds(targetEnt, modelName)
         
         -- Отправляем оба ответа
@@ -1124,9 +1142,8 @@ if SERVER then
     net.Receive("svas_refresh_validators", function(_, ply)
         local vehicle = net.ReadEntity()
         local mainVehicle = GetMainVehicle(vehicle)
-        
-        if not IsValid(mainVehicle) then return end
-        
+        if not CanManageValidators(ply, mainVehicle) then return end
+
         if not mainVehicle.Validators then
             mainVehicle.Validators = {}
         end
@@ -1141,8 +1158,10 @@ if SERVER then
         local validatorType = net.ReadString()
         local target = net.ReadString() or "vehicle"
         local mainVehicle = GetMainVehicle(vehicle)
-
-        if not IsValid(mainVehicle) then return end
+        if not CanManageValidators(ply, mainVehicle) then return end
+        if validatorType ~= "aqsi_cube" and validatorType ~= "bm20" then return end
+        if target ~= "vehicle" and target ~= "trailer" then return end
+        if target == "trailer" and not IsValid(mainVehicle.SVASTrailer or FindTrailer(mainVehicle)) then return end
 
         local success = addorrm("add", validatorType, false, mainVehicle, nil, target)
         
@@ -1157,8 +1176,8 @@ if SERVER then
         local vehicle = net.ReadEntity()
         local num = net.ReadInt(32)
         local mainVehicle = GetMainVehicle(vehicle)
-
-        if not IsValid(mainVehicle) then return end
+        if not CanManageValidators(ply, mainVehicle) then return end
+        if not isnumber(num) or num < 1 or num ~= math.floor(num) then return end
 
         local success = addorrm("rm", nil, nil, mainVehicle, num)
         
@@ -1173,14 +1192,14 @@ if SERVER then
         local vehicle = net.ReadEntity()
         local num = net.ReadInt(32)
         local mainVehicle = GetMainVehicle(vehicle)
-
-        if not IsValid(mainVehicle) then return end
+        if not CanManageValidators(ply, mainVehicle) then return end
+        if not isnumber(num) or num < 1 or num ~= math.floor(num) then return end
 
         if not mainVehicle.Validators then
             mainVehicle.Validators = {}
         end
 
-        if num and mainVehicle.Validators[num] then
+        if mainVehicle.Validators[num] then
             net.Start("svas_open_edit_menu")
                 net.WriteEntity(mainVehicle)
                 net.WriteInt(num, 32)
@@ -1198,14 +1217,17 @@ if SERVER then
         local newAng = net.ReadAngle()
         local newTarget = net.ReadString() or "vehicle"
         local mainVehicle = GetMainVehicle(vehicle)
-
-        if not IsValid(mainVehicle) then return end
+        if not CanManageValidators(ply, mainVehicle) then return end
+        if not isnumber(num) or num < 1 or num ~= math.floor(num) then return end
+        if newTarget ~= "vehicle" and newTarget ~= "trailer" then return end
+        if not IsValidTransform(newPos, newAng) then return end
+        if newTarget == "trailer" and not IsValid(mainVehicle.SVASTrailer or FindTrailer(mainVehicle)) then return end
 
         if not mainVehicle.Validators then
             mainVehicle.Validators = {}
         end
 
-        if num and mainVehicle.Validators[num] then
+        if mainVehicle.Validators[num] then
             local validatorData = mainVehicle.Validators[num]
             
             local targetEnt = mainVehicle
@@ -1271,6 +1293,7 @@ if SERVER then
 
     function TOOL:LeftClick(trace)
         local ply = self:GetOwner()
+        if not IsValid(ply) or not ply:IsSuperAdmin() then return false end
         local ent = trace.Entity
 
         if not IsValid(ent) then
@@ -1278,7 +1301,11 @@ if SERVER then
         end
 
         local mainVehicle = GetMainVehicle(ent)
-        
+        if not CanManageValidators(ply, mainVehicle) then
+            ply:ChatPrint("[SVAS] Недостаточно прав или вы слишком далеко от транспорта.")
+            return false
+        end
+
         if not IsValid(mainVehicle) then
             ply:ChatPrint("[SVAS] Не удалось определить основную машину.")
             return false
