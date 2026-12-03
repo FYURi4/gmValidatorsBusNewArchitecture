@@ -52,6 +52,7 @@ local function ensureTable()
             local alterResult = sql.Query(alterSQL)
             if alterResult == false then
                 print("[SVAS] Failed to add column '" .. colName .. "': " .. tostring(sql.LastError()))
+                return false
             else
                 print("[SVAS] Added missing column '" .. colName .. "'")
                 if colName == "name" then
