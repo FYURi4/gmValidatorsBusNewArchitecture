@@ -1184,7 +1184,12 @@ if SERVER then
                         return false
                     end
 
-                    SpawnValidatorOnVehicle(mainVehicle, base)
+                    local spawned = SpawnValidatorOnVehicle(mainVehicle, base)
+                    if not IsValid(spawned) then
+                        table.remove(mainVehicle.Validators)
+                        SaveValidatorData(mainVehicle, mainVehicle.Validators)
+                        return false
+                    end
 
                     return true
                 else
