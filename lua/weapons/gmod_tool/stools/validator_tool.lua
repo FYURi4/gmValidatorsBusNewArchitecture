@@ -23,6 +23,7 @@ if CLIENT then
     local CURRENT_TRAILER = nil
     local MAIN_VEHICLE = nil
     local VALIDATOR_LIST_PANEL = nil
+    local CURRENT_VALIDATORS = {}
     local MAIN_TABS = nil
     local EditFrame = nil
     local SVAS_Frame = nil
@@ -653,6 +654,10 @@ if CLIENT then
         selectedTemplate:SetPos(15, 55)
         selectedTemplate:SetSize(430, 28)
         selectedTemplate:SetValue("Выберите шаблон")
+        local selectedTemplateData = nil
+        selectedTemplate.OnSelect = function(_, _, _, data)
+            selectedTemplateData = data
+        end
 
         local status = vgui.Create("DLabel", panel)
         status:SetPos(15, 90)
@@ -678,7 +683,7 @@ if CLIENT then
             if not IsValid(MAIN_VEHICLE) then return end
             local name = string.Trim(nameEntry:GetValue())
             if name == "" or #name > 48 then status:SetText("Введите название (до 48 символов).") return end
-            local validators = SerializeTemplateValidators(MAIN_VEHICLE.Validators or {})
+            local validators = SerializeTemplateValidators(CURRENT_VALIDATORS or {})
             if #validators == 0 then status:SetText("На транспорте нет валидаторов.") return end
             local id = util.CRC(string.lower(MAIN_VEHICLE:GetClass()) .. ":" .. name .. ":" .. tostring(os.time()))
             local template = {
@@ -715,7 +720,7 @@ if CLIENT then
         apply:SetText("ПРИМЕНИТЬ ВЫБРАННЫЙ ШАБЛОН")
         apply.DoClick = function()
             if not IsValid(MAIN_VEHICLE) then return end
-            local _, choice = selectedTemplate:GetSelected()
+            local choice = selectedTemplateData
             if not istable(choice) then status:SetText("Сначала выберите шаблон.") return end
             if choice.kind == "local" then
                 local template = choice.data
@@ -760,6 +765,7 @@ if CLIENT then
         CURRENT_ENTITY = data.entity
         CURRENT_TRAILER = data.trailerEntity
         MAIN_VEHICLE = data.mainVehicle
+        CURRENT_VALIDATORS = data.validators or {}
 
         if IsValid(SVAS_Frame) then
             SVAS_Frame:Remove()
@@ -861,7 +867,8 @@ if CLIENT then
     net.Receive("svas_refresh_validators_response", function()
         if IsValid(VALIDATOR_LIST_PANEL) then
             local validators = net.ReadTable()
-            CreateValidatorList(VALIDATOR_LIST_PANEL, validators)
+            CURRENT_VALIDATORS = validators or {}
+            CreateValidatorList(VALIDATOR_LIST_PANEL, CURRENT_VALIDATORS)
         end
     end)
 
