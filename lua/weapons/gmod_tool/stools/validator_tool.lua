@@ -766,7 +766,6 @@ if SERVER then
 
     local function SaveValidatorData(ent, data)
         local key = GetVehicleStorageKey(ent)
-        if not key then return false end
 
         local serialized = {}
         for _, item in ipairs(data or {}) do
@@ -783,6 +782,12 @@ if SERVER then
         end
 
         local payload = util.TableToJSON(serialized, false) or "[]"
+
+        -- Spawned addon vehicles usually have no MapCreationID. Do not block
+        -- placement for them: keep their state for the lifetime of this entity.
+        ent:SetNW2String("SVAS_Validators", payload)
+        if not key then return true end
+
         local query = "REPLACE INTO " .. STORAGE_TABLE ..
             " (vehicle_key, vehicle_class, map_name, payload, updated_at) VALUES (" ..
             sql.SQLStr(key) .. ", " .. sql.SQLStr(ent:GetClass()) .. ", " ..
@@ -794,7 +799,6 @@ if SERVER then
             return false
         end
 
-        ent:SetNW2String("SVAS_Validators", payload)
         return true
     end
 
@@ -952,7 +956,7 @@ if SERVER then
     end
 
     local function CanManageValidators(ply, vehicle)
-        if not IsValid(ply) or not ply:IsPlayer() or not ply:IsSuperAdmin() then return false end
+        if not IsValid(ply) or not ply:IsPlayer() or not ply:IsAdmin() then return false end
         if not IsValid(vehicle) then return false end
         local allowed = sql.Query(
             "SELECT class FROM " .. TABLE_SERVER ..
@@ -960,7 +964,7 @@ if SERVER then
             " OR trailer_class = " .. sql.SQLStr(vehicle:GetClass()) .. " LIMIT 1"
         )
         if not allowed or not allowed[1] then return false end
-        return ply:GetPos():DistToSqr(vehicle:GetPos()) <= 256 * 256
+        return ply:GetPos():DistToSqr(vehicle:GetPos()) <= 512 * 512
     end
 
     local function IsFiniteCoordinate(value)
@@ -1416,7 +1420,7 @@ if SERVER then
 
     function TOOL:LeftClick(trace)
         local ply = self:GetOwner()
-        if not IsValid(ply) or not ply:IsSuperAdmin() then return false end
+        if not IsValid(ply) or not ply:IsAdmin() then return false end
         local ent = trace.Entity
 
         if not IsValid(ent) then
