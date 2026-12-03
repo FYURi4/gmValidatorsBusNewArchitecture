@@ -588,6 +588,173 @@ if CLIENT then
         return panel
     end
 
+    local function SerializeTemplateValidators(validators)
+        local result = {}
+        for _, item in ipairs(validators or {}) do
+            if istable(item) and isvector(item.position) and isangle(item.angles) then
+                result[#result + 1] = {
+                    model = item.model,
+                    position = {item.position.x, item.position.y, item.position.z},
+                    angles = {item.angles.p, item.angles.y, item.angles.r},
+                    target = item.target == "trailer" and "trailer" or "vehicle"
+                }
+            end
+        end
+        return result
+    end
+
+    local function DeserializeTemplateValidators(items)
+        local result = {}
+        for _, item in ipairs(items or {}) do
+            if istable(item) and (item.model == "aqsi_cube" or item.model == "bm20")
+                and istable(item.position) and istable(item.angles) then
+                result[#result + 1] = {
+                    model = item.model,
+                    position = Vector(tonumber(item.position[1]) or 0, tonumber(item.position[2]) or 0, tonumber(item.position[3]) or 0),
+                    angles = Angle(tonumber(item.angles[1]) or 0, tonumber(item.angles[2]) or 0, tonumber(item.angles[3]) or 0),
+                    target = item.target == "trailer" and "trailer" or "vehicle"
+                }
+            end
+        end
+        return result
+    end
+
+    local function RefreshTemplateChoices(combo, serverTemplates)
+        if not IsValid(combo) then return end
+        combo:Clear()
+        combo:SetValue("Выберите шаблон")
+        file.CreateDir("svas")
+        file.CreateDir("svas/templates")
+        local files = file.Find("svas/templates/*.json", "DATA")
+        for _, filename in ipairs(files or {}) do
+            local raw = file.Read("svas/templates/" .. filename, "DATA")
+            local template = raw and util.JSONToTable(raw)
+            if istable(template) and isstring(template.name) and istable(template.validators) then
+                combo:AddChoice("[Личный] " .. template.name, {kind = "local", data = template})
+            end
+        end
+        for _, template in ipairs(serverTemplates or {}) do
+            combo:AddChoice("[Сервер] " .. template.name, {kind = "server", id = template.id})
+        end
+    end
+
+    local function CreateTemplatesTab()
+        local panel = vgui.Create("DPanel")
+        panel.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.secondary)
+        end
+
+        local nameEntry = vgui.Create("DTextEntry", panel)
+        nameEntry:SetPos(15, 15)
+        nameEntry:SetSize(430, 28)
+        nameEntry:SetPlaceholderText("Название шаблона")
+
+        local selectedTemplate = vgui.Create("DComboBox", panel)
+        selectedTemplate:SetPos(15, 55)
+        selectedTemplate:SetSize(430, 28)
+        selectedTemplate:SetValue("Выберите шаблон")
+
+        local status = vgui.Create("DLabel", panel)
+        status:SetPos(15, 90)
+        status:SetSize(430, 35)
+        status:SetText("Личные шаблоны хранятся у вас, серверные — на сервере.")
+        status:SetTextColor(THEME.text)
+        status:SetWrap(true)
+
+        local function Refresh()
+            file.CreateDir("svas")
+            file.CreateDir("svas/templates")
+            net.Start("svas_templates_list")
+                net.WriteString(MAIN_VEHICLE:GetClass())
+            net.SendToServer()
+            RefreshTemplateChoices(selectedTemplate, {})
+        end
+
+        local saveLocal = vgui.Create("DButton", panel)
+        saveLocal:SetPos(15, 140)
+        saveLocal:SetSize(210, 34)
+        saveLocal:SetText("СОХРАНИТЬ ЛИЧНЫЙ")
+        saveLocal.DoClick = function()
+            if not IsValid(MAIN_VEHICLE) then return end
+            local name = string.Trim(nameEntry:GetValue())
+            if name == "" or #name > 48 then status:SetText("Введите название (до 48 символов).") return end
+            local validators = SerializeTemplateValidators(MAIN_VEHICLE.Validators or {})
+            if #validators == 0 then status:SetText("На транспорте нет валидаторов.") return end
+            local id = util.CRC(string.lower(MAIN_VEHICLE:GetClass()) .. ":" .. name .. ":" .. tostring(os.time()))
+            local template = {
+                version = 1,
+                name = name,
+                vehicleClass = MAIN_VEHICLE:GetClass(),
+                validators = validators
+            }
+            file.CreateDir("svas")
+            file.CreateDir("svas/templates")
+            file.Write("svas/templates/" .. id .. ".json", util.TableToJSON(template, true))
+            status:SetText("Личный шаблон сохранён.")
+            Refresh()
+        end
+
+        local saveServer = vgui.Create("DButton", panel)
+        saveServer:SetPos(235, 140)
+        saveServer:SetSize(210, 34)
+        saveServer:SetText("СОХРАНИТЬ НА СЕРВЕР")
+        saveServer.DoClick = function()
+            if not IsValid(MAIN_VEHICLE) then return end
+            local name = string.Trim(nameEntry:GetValue())
+            if name == "" or #name > 48 then status:SetText("Введите название (до 48 символов).") return end
+            net.Start("svas_templates_save")
+                net.WriteEntity(MAIN_VEHICLE)
+                net.WriteString(name)
+            net.SendToServer()
+            status:SetText("Отправлен запрос на сохранение серверного шаблона.")
+        end
+
+        local apply = vgui.Create("DButton", panel)
+        apply:SetPos(15, 185)
+        apply:SetSize(430, 34)
+        apply:SetText("ПРИМЕНИТЬ ВЫБРАННЫЙ ШАБЛОН")
+        apply.DoClick = function()
+            if not IsValid(MAIN_VEHICLE) then return end
+            local _, choice = selectedTemplate:GetSelected()
+            if not istable(choice) then status:SetText("Сначала выберите шаблон.") return end
+            if choice.kind == "local" then
+                local template = choice.data
+                if template.vehicleClass ~= MAIN_VEHICLE:GetClass() then
+                    status:SetText("Шаблон предназначен для другого класса транспорта.")
+                    return
+                end
+                net.Start("svas_templates_apply_local")
+                    net.WriteEntity(MAIN_VEHICLE)
+                    net.WriteTable(template.validators or {})
+                net.SendToServer()
+            else
+                net.Start("svas_templates_apply_server")
+                    net.WriteEntity(MAIN_VEHICLE)
+                    net.WriteUInt(tonumber(choice.id) or 0, 32)
+                net.SendToServer()
+            end
+            status:SetText("Отправлен запрос на применение шаблона.")
+        end
+
+        local refresh = vgui.Create("DButton", panel)
+        refresh:SetPos(15, 230)
+        refresh:SetSize(430, 30)
+        refresh:SetText("ОБНОВИТЬ СПИСОК")
+        refresh.DoClick = Refresh
+
+        net.Receive("svas_templates_list_response", function()
+            local templates = net.ReadTable() or {}
+            RefreshTemplateChoices(selectedTemplate, templates)
+        end)
+        net.Receive("svas_templates_status", function()
+            if not IsValid(status) then return end
+            status:SetText(net.ReadString())
+        end)
+
+        Refresh()
+        return panel
+    end
+
     -- Создание главного окна
     local function CreateMainFrame(data)
         CURRENT_ENTITY = data.entity
@@ -657,7 +824,9 @@ if CLIENT then
 
         MAIN_TABS:AddSheet("Валидаторы", VALIDATOR_LIST_PANEL, "icon16/group.png")
         MAIN_TABS:AddSheet("Добавить", addTab, "icon16/add.png")
+        local templatesTab = CreateTemplatesTab()
         MAIN_TABS:AddSheet("Настройки", settings, "icon16/cog.png")
+        MAIN_TABS:AddSheet("Шаблоны", templatesTab, "icon16/application_view_list.png")
     end
 
     -- Обработчик получения границ для редактора
@@ -745,6 +914,12 @@ if SERVER then
     util.AddNetworkString("svas_get_validator_bounds")
     util.AddNetworkString("svas_validator_bounds_response")
     util.AddNetworkString("svas_validator_bounds_info")
+    util.AddNetworkString("svas_templates_list")
+    util.AddNetworkString("svas_templates_list_response")
+    util.AddNetworkString("svas_templates_save")
+    util.AddNetworkString("svas_templates_apply_local")
+    util.AddNetworkString("svas_templates_apply_server")
+    util.AddNetworkString("svas_templates_status")
 
     local VALIDATOR_ID_COUNTER = 0
 
@@ -754,8 +929,10 @@ if SERVER then
     end
 
     local STORAGE_TABLE = "svas_legacy_validator_placements"
+    local TEMPLATE_TABLE = "svas_validator_templates"
 
     sql.Query("CREATE TABLE IF NOT EXISTS " .. STORAGE_TABLE .. " (vehicle_key TEXT PRIMARY KEY, vehicle_class TEXT NOT NULL, map_name TEXT NOT NULL, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+    sql.Query("CREATE TABLE IF NOT EXISTS " .. TEMPLATE_TABLE .. " (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, vehicle_class TEXT NOT NULL, payload TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)")
 
     local function GetVehicleStorageKey(ent)
         if not IsValid(ent) then return nil end
@@ -1416,6 +1593,142 @@ if SERVER then
         else
             ply:ChatPrint("[SVAS] Валидатор #" .. num .. " не найден!")
         end
+    end)
+
+    local function SendTemplateStatus(ply, message)
+        net.Start("svas_templates_status")
+            net.WriteString(message)
+        net.Send(ply)
+    end
+
+    local function TemplatePayloadFromVehicle(vehicle)
+        local serialized = {}
+        for _, item in ipairs(vehicle.Validators or {}) do
+            if istable(item) and isvector(item.position) and isangle(item.angles)
+                and (item.model == "aqsi_cube" or item.model == "bm20") then
+                serialized[#serialized + 1] = {
+                    model = item.model,
+                    position = {item.position.x, item.position.y, item.position.z},
+                    angles = {item.angles.p, item.angles.y, item.angles.r},
+                    target = item.target == "trailer" and "trailer" or "vehicle"
+                }
+            end
+        end
+        return util.TableToJSON(serialized, false), #serialized
+    end
+
+    local function SendServerTemplates(ply, vehicleClass)
+        local rows = sql.Query(
+            "SELECT id, name, vehicle_class FROM " .. TEMPLATE_TABLE ..
+            " WHERE vehicle_class = " .. sql.SQLStr(vehicleClass) .. " ORDER BY name COLLATE NOCASE"
+        ) or {}
+        net.Start("svas_templates_list_response")
+            net.WriteTable(rows)
+        net.Send(ply)
+    end
+
+    net.Receive("svas_templates_list", function(_, ply)
+        local vehicleClass = net.ReadString()
+        if not isstring(vehicleClass) or #vehicleClass > 128 then return end
+        SendServerTemplates(ply, vehicleClass)
+    end)
+
+    net.Receive("svas_templates_save", function(_, ply)
+        local vehicle = GetMainVehicle(net.ReadEntity())
+        local name = string.Trim(net.ReadString() or "")
+        if not CanManageValidators(ply, vehicle) then return end
+        if name == "" or #name > 48 then SendTemplateStatus(ply, "Название шаблона должно содержать от 1 до 48 символов.") return end
+        local payload, count = TemplatePayloadFromVehicle(vehicle)
+        if count < 1 then SendTemplateStatus(ply, "Нельзя сохранить пустой шаблон.") return end
+        if count > GetMaxValidators(vehicle:GetClass()) then SendTemplateStatus(ply, "В шаблоне превышен лимит валидаторов.") return end
+        local result = sql.Query(
+            "INSERT INTO " .. TEMPLATE_TABLE .. " (name, vehicle_class, payload, created_by, created_at) VALUES (" ..
+            sql.SQLStr(name) .. ", " .. sql.SQLStr(vehicle:GetClass()) .. ", " .. sql.SQLStr(payload) .. ", " ..
+            sql.SQLStr(ply:SteamID()) .. ", " .. os.time() .. ")"
+        )
+        if result == false then SendTemplateStatus(ply, "Ошибка SQLite при сохранении шаблона.") return end
+        SendTemplateStatus(ply, "Серверный шаблон сохранён.")
+        SendServerTemplates(ply, vehicle:GetClass())
+    end)
+
+    local function ApplyTemplateData(ply, vehicle, rawEntries)
+        if not CanManageValidators(ply, vehicle) then return false end
+        if not istable(rawEntries) or #rawEntries < 1 or #rawEntries > GetMaxValidators(vehicle:GetClass()) then return false end
+        local normalized = {}
+        for _, item in ipairs(rawEntries) do
+            if not istable(item) or (item.model ~= "aqsi_cube" and item.model ~= "bm20")
+                or not istable(item.position) or not istable(item.angles) then return false end
+            local pos = Vector(tonumber(item.position[1]) or 0, tonumber(item.position[2]) or 0, tonumber(item.position[3]) or 0)
+            local ang = Angle(tonumber(item.angles[1]) or 0, tonumber(item.angles[2]) or 0, tonumber(item.angles[3]) or 0)
+            if not IsValidTransform(pos, ang) then return false end
+            local target = item.target == "trailer" and "trailer" or "vehicle"
+            if target == "trailer" and not IsValid(vehicle.SVASTrailer or FindTrailer(vehicle)) then return false end
+            local targetEnt = target == "trailer" and (vehicle.SVASTrailer or FindTrailer(vehicle)) or vehicle
+            local bounds = CalculateValidatorBounds(targetEnt, item.model)
+            pos.x = math.Clamp(pos.x, bounds.minX, bounds.maxX)
+            pos.y = math.Clamp(pos.y, bounds.minY, bounds.maxY)
+            pos.z = math.Clamp(pos.z, bounds.minZ, bounds.maxZ)
+            normalized[#normalized + 1] = {
+                model = item.model,
+                position = pos,
+                angles = ang,
+                target = target,
+                immedenabled = false,
+                validatorID = GenerateValidatorID()
+            }
+        end
+
+        local previous = table.Copy(vehicle.Validators or {})
+        for _, item in ipairs(previous) do
+            if item.validatorID then RemoveValidatorByID(vehicle, item.validatorID) end
+        end
+        vehicle.Validators = normalized
+        for _, item in ipairs(normalized) do
+            if not IsValid(SpawnValidatorOnVehicle(vehicle, item)) then
+                for _, failedItem in ipairs(normalized) do
+                    if failedItem.validatorID then RemoveValidatorByID(vehicle, failedItem.validatorID) end
+                end
+                vehicle.Validators = previous
+                for _, oldItem in ipairs(previous) do SpawnValidatorOnVehicle(vehicle, oldItem) end
+                return false
+            end
+        end
+        if not SaveValidatorData(vehicle, vehicle.Validators) then
+            for _, item in ipairs(normalized) do RemoveValidatorByID(vehicle, item.validatorID) end
+            vehicle.Validators = previous
+            for _, oldItem in ipairs(previous) do SpawnValidatorOnVehicle(vehicle, oldItem) end
+            return false
+        end
+        return true
+    end
+
+    net.Receive("svas_templates_apply_local", function(_, ply)
+        local vehicle = GetMainVehicle(net.ReadEntity())
+        local entries = net.ReadTable()
+        if not ApplyTemplateData(ply, vehicle, entries) then
+            SendTemplateStatus(ply, "Не удалось применить личный шаблон: проверьте права, транспорт и состав шаблона.")
+            return
+        end
+        SendTemplateStatus(ply, "Личный шаблон успешно применён.")
+    end)
+
+    net.Receive("svas_templates_apply_server", function(_, ply)
+        local vehicle = GetMainVehicle(net.ReadEntity())
+        local templateID = net.ReadUInt(32)
+        if not CanManageValidators(ply, vehicle) or templateID < 1 then return end
+        local row = sql.QueryRow(
+            "SELECT vehicle_class, payload FROM " .. TEMPLATE_TABLE .. " WHERE id = " .. templateID
+        )
+        if not row or row.vehicle_class ~= vehicle:GetClass() then
+            SendTemplateStatus(ply, "Шаблон не найден или предназначен для другого транспорта.")
+            return
+        end
+        local entries = util.JSONToTable(row.payload or "")
+        if not ApplyTemplateData(ply, vehicle, entries) then
+            SendTemplateStatus(ply, "Не удалось применить серверный шаблон.")
+            return
+        end
+        SendTemplateStatus(ply, "Серверный шаблон успешно применён.")
     end)
 
     function TOOL:LeftClick(trace)
