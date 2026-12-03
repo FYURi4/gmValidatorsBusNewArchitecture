@@ -1,1267 +1,1330 @@
-TOOL.Category = "Validator"
+TOOL.Category = "Инструмент Валидатора"
 TOOL.Name = "Validator Tool"
 TOOL.Command = nil
 TOOL.ConfigName = ""
 
+local TABLE_SERVER = "svas_agreelist"
+
 if CLIENT then
-    surface.CreateFont("ValidatorFontClass", {
-        font = "Roboto Bold",
-        size = 60,
-        weight = 1000
-    })
 
-    surface.CreateFont("ValidatorFontName", {
-        font = "Roboto",
-        size = 50,
-        weight = 600
-    })
+    local THEME = {
+        background = Color(30, 30, 35, 240),
+        secondary = Color(45, 45, 50, 255),
+        accent = Color(0, 120, 210, 255),
+        accentLight = Color(0, 150, 255, 255),
+        text = Color(220, 220, 220, 255),
+        success = Color(0, 120, 210, 255),
+        error = Color(200, 0, 0, 255),
+        border = Color(60, 60, 70, 255),
+        disabled = Color(100, 100, 100, 255)
+    }
 
-    surface.CreateFont("ValidatorFontStatus", {
-        font = "Roboto Black",
-        size = 66,
-        weight = 1000
-    })
+    local CURRENT_ENTITY = nil
+    local CURRENT_TRAILER = nil
+    local MAIN_VEHICLE = nil
+    local VALIDATOR_LIST_PANEL = nil
+    local MAIN_TABS = nil
+    local EditFrame = nil
+    local SVAS_Frame = nil
+    
+    -- Глобальные переменные для хранения ссылок
+    local EditSliders = nil
+    local EditBoundsInfo = nil
+    local EditCurrentTarget = nil
+    local EditCurrentPos = nil
+    local EditCurrentAng = nil
+    local EditValidatorId = nil
+    local EditValidatorData = nil
 
-    surface.CreateFont("ValidatorFontSmall", {
-        font = "Roboto",
-        size = 42,
-        weight = 500
-    })
-end
-
-local LastCheck = 0
-local CheckDelay = 0.5
-
-function TOOL:Think()
-    if not IsValid(self:GetOwner()) then return end
-    local ply = self:GetOwner()
-    local tr = ply:GetEyeTrace()
-
-    if not IsValid(tr.Entity) then
-        if SERVER then
-            net.Start("validator_tool_clear")
-            net.Send(ply)
+    -- Функция для обновления списка валидаторов
+    local function RefreshValidatorList()
+        if IsValid(MAIN_VEHICLE) then
+            net.Start("svas_refresh_validators")
+                net.WriteEntity(MAIN_VEHICLE)
+            net.SendToServer()
         end
-        return
     end
 
-    local ent = tr.Entity
-    if not ent:GetClass() then return end
-    if CurTime() - LastCheck < CheckDelay then return end
-    LastCheck = CurTime()
-
-    if SERVER then
-        local class = ent:GetClass()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class))
-        local allowed = data ~= nil
-
-        net.Start("validator_tool_check_result")
-        net.WriteEntity(ent)
-        net.WriteBool(allowed)
-        if data then
-            net.WriteString(data.vehicle_class or "")
-            net.WriteString(data.vehicle_name or "")
-        else
-            net.WriteString(class or "")
-            net.WriteString("Not found")
+    -- Функция для создания списка валидаторов
+    local function CreateValidatorList(parent, validators)
+        parent:Clear()
+        
+        if not validators or #validators == 0 then
+            local emptyLabel = vgui.Create("DLabel", parent)
+            emptyLabel:SetText("Нет созданных валидаторов")
+            emptyLabel:SetTextColor(THEME.text)
+            emptyLabel:SetFont("DermaDefault")
+            emptyLabel:SetPos(10, 10)
+            emptyLabel:SizeToContents()
+            return
         end
-        net.Send(ply)
+
+        local y = 10
+
+        for i, data in ipairs(validators) do
+            local block = vgui.Create("DPanel", parent)
+            block:SetPos(10, y)
+            block:SetSize(430, 155)
+            block.Paint = function(self, w, h)
+                draw.RoundedBox(6, 0, 0, w, h, THEME.secondary)
+                draw.SimpleText("Валидатор #" .. i, "DermaDefaultBold", 15, 10, THEME.accentLight)
+                draw.SimpleText("ID: " .. (data.validatorID or "N/A"), "DermaDefault", 200, 10, Color(150, 150, 150))
+                draw.SimpleText("Модель: " .. (data.model or "неизвестно"), "DermaDefault", 15, 35, THEME.text)
+                
+                local targetText = data.target == "trailer" and "Прицеп" or "Машина"
+                draw.SimpleText("Цель: " .. targetText, "DermaDefault", 15, 52, THEME.accentLight)
+                
+                if data.position then
+                    draw.SimpleText(
+                        "Позиция: " .. string.format("%.1f", data.position.x) .. " " ..
+                        string.format("%.1f", data.position.y) .. " " ..
+                        string.format("%.1f", data.position.z),
+                        "DermaDefault", 15, 69, THEME.text
+                    )
+                end
+                
+                if data.angles then
+                    draw.SimpleText(
+                        "Угол: " .. string.format("%.1f", data.angles.p) .. " " ..
+                        string.format("%.1f", data.angles.y) .. " " ..
+                        string.format("%.1f", data.angles.r),
+                        "DermaDefault", 15, 86, THEME.text
+                    )
+                end
+            end
+
+            local editBtn = vgui.Create("DButton", block)
+            editBtn:SetPos(15, 110)
+            editBtn:SetSize(195, 28)
+            editBtn:SetText("")
+            editBtn.Paint = function(self, w, h)
+                draw.RoundedBox(4, 0, 0, w, h, self:IsHovered() and THEME.accentLight or THEME.accent)
+                draw.SimpleText("РЕДАКТИРОВАТЬ #" .. i, "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            end
+            editBtn.DoClick = function()
+                net.Start("svas_edit_validator")
+                    net.WriteEntity(MAIN_VEHICLE)
+                    net.WriteInt(i, 32)
+                net.SendToServer()
+            end
+
+            local removeBtn = vgui.Create("DButton", block)
+            removeBtn:SetPos(220, 110)
+            removeBtn:SetSize(195, 28)
+            removeBtn:SetText("")
+            removeBtn.Paint = function(self, w, h)
+                draw.RoundedBox(4, 0, 0, w, h, self:IsHovered() and Color(255,50,50) or THEME.error)
+                draw.SimpleText("УДАЛИТЬ #" .. i, "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            end
+            removeBtn.DoClick = function()
+                net.Start("svas_remove_validator")
+                    net.WriteEntity(MAIN_VEHICLE)
+                    net.WriteInt(i, 32)
+                net.SendToServer()
+                
+                timer.Simple(0.2, function()
+                    RefreshValidatorList()
+                end)
+            end
+
+            y = y + 165
+        end
     end
+
+    -- Функция для обновления границ слайдеров
+    local function UpdateSliderBounds(bounds)
+        if not EditSliders then return end
+        
+        if EditSliders.x and IsValid(EditSliders.x.slider) then
+            EditSliders.x.slider:SetMin(bounds.minX)
+            EditSliders.x.slider:SetMax(bounds.maxX)
+            if IsValid(EditSliders.x.wang) then
+                EditSliders.x.wang:SetMin(bounds.minX)
+                EditSliders.x.wang:SetMax(bounds.maxX)
+            end
+        end
+        
+        if EditSliders.y and IsValid(EditSliders.y.slider) then
+            EditSliders.y.slider:SetMin(bounds.minY)
+            EditSliders.y.slider:SetMax(bounds.maxY)
+            if IsValid(EditSliders.y.wang) then
+                EditSliders.y.wang:SetMin(bounds.minY)
+                EditSliders.y.wang:SetMax(bounds.maxY)
+            end
+        end
+        
+        if EditSliders.z and IsValid(EditSliders.z.slider) then
+            EditSliders.z.slider:SetMin(bounds.minZ)
+            EditSliders.z.slider:SetMax(bounds.maxZ)
+            if IsValid(EditSliders.z.wang) then
+                EditSliders.z.wang:SetMin(bounds.minZ)
+                EditSliders.z.wang:SetMax(bounds.maxZ)
+            end
+        end
+        
+        -- Обновляем информацию о границах
+        if IsValid(EditBoundsInfo) then
+            EditBoundsInfo:SetText(string.format("Границы: X[%.0f, %.0f] Y[%.0f, %.0f] Z[%.0f, %.0f]", 
+                bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, bounds.minZ, bounds.maxZ))
+            EditBoundsInfo:SizeToContents()
+        end
+    end
+
+    -- Функция для запроса границ с сервера
+    local function RequestBounds(modelName, target)
+        if not IsValid(MAIN_VEHICLE) then return end
+        
+        net.Start("svas_get_validator_bounds")
+            net.WriteEntity(MAIN_VEHICLE)
+            net.WriteString(modelName or "aqsi_cube")
+            net.WriteString(target or "vehicle")
+        net.SendToServer()
+    end
+
+    -- Функция для открытия окна редактирования с динамическими границами
+    local function OpenEditValidatorFrame(validatorId, validatorData)
+        if IsValid(EditFrame) then
+            EditFrame:Remove()
+        end
+
+        -- Сохраняем данные в глобальные переменные
+        EditValidatorId = validatorId
+        EditValidatorData = validatorData
+        EditCurrentPos = Vector(validatorData.position.x, validatorData.position.y, validatorData.position.z)
+        EditCurrentAng = Angle(validatorData.angles.p, validatorData.angles.y, validatorData.angles.r)
+        EditCurrentTarget = validatorData.target or "vehicle"
+
+        EditFrame = vgui.Create("DFrame")
+        EditFrame:SetSize(550, 750)
+        EditFrame:Center()
+        EditFrame:SetTitle("")
+        EditFrame:SetDraggable(true)
+        EditFrame:ShowCloseButton(false)
+        EditFrame:MakePopup()
+
+        EditFrame.Paint = function(self, w, h)
+            draw.RoundedBox(8, 0, 0, w, h, THEME.background)
+            draw.RoundedBox(8, 0, 0, w, 40, THEME.secondary)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+            draw.SimpleText("РЕДАКТИРОВАНИЕ ВАЛИДАТОРА #" .. validatorId, "DermaDefaultBold", 15, 12, THEME.accentLight)
+        end
+
+        -- Функция очистки при закрытии
+        local function CleanupEditFrame()
+            EditSliders = nil
+            EditBoundsInfo = nil
+            EditCurrentTarget = nil
+            EditCurrentPos = nil
+            EditCurrentAng = nil
+            EditValidatorId = nil
+            EditValidatorData = nil
+            if IsValid(EditFrame) then
+                EditFrame:Remove()
+            end
+        end
+
+        local close = vgui.Create("DButton", EditFrame)
+        close:SetSize(30, 28)
+        close:SetPos(EditFrame:GetWide() - 38, 6)
+        close:SetText("")
+        close.Paint = function(self, w, h)
+            if self:IsHovered() then
+                draw.RoundedBox(4, 0, 0, w, h, THEME.error)
+            else
+                draw.RoundedBox(4, 0, 0, w, h, Color(0, 0, 0, 0))
+            end
+            draw.SimpleText("X", "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        close.DoClick = function()
+            CleanupEditFrame()
+        end
+
+        local y = 55
+        local spacing = 45
+
+        -- Информационная панель
+        local infoPanel = vgui.Create("DPanel", EditFrame)
+        infoPanel:SetPos(15, y)
+        infoPanel:SetSize(520, 100)
+        infoPanel.Paint = function(self, w, h)
+            draw.RoundedBox(6, 0, 0, w, h, THEME.secondary)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+        end
+        
+        local modelIcon = vgui.Create("DLabel", infoPanel)
+        modelIcon:SetPos(15, 15)
+        modelIcon:SetText("Модель:")
+        modelIcon:SetTextColor(THEME.text)
+        modelIcon:SetFont("DermaDefaultBold")
+        modelIcon:SizeToContents()
+        
+        local modelValue = vgui.Create("DLabel", infoPanel)
+        modelValue:SetPos(80, 15)
+        modelValue:SetText(validatorData.model or "aqsi_cube")
+        modelValue:SetTextColor(THEME.accentLight)
+        modelValue:SetFont("DermaDefault")
+        modelValue:SizeToContents()
+
+        local hasTrailer = IsValid(CURRENT_TRAILER)
+        
+        local targetLabel = vgui.Create("DLabel", infoPanel)
+        targetLabel:SetPos(15, 42)
+        targetLabel:SetText("Цель:")
+        targetLabel:SetTextColor(THEME.text)
+        targetLabel:SetFont("DermaDefaultBold")
+        targetLabel:SizeToContents()
+
+        local targetCombo = vgui.Create("DComboBox", infoPanel)
+        targetCombo:SetPos(80, 38)
+        targetCombo:SetSize(200, 22)
+        targetCombo:SetValue(EditCurrentTarget == "trailer" and "Прицеп" or "Машина")
+        targetCombo:AddChoice("Машина")
+        if hasTrailer then
+            targetCombo:AddChoice("Прицеп")
+        end
+        targetCombo:SetTextColor(THEME.text)
+        targetCombo.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.background)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+        end
+        targetCombo.OnSelect = function(panel, index, value)
+            local newTarget = value == "Прицеп" and "trailer" or "vehicle"
+            if newTarget ~= EditCurrentTarget then
+                EditCurrentTarget = newTarget
+                -- Запрашиваем новые границы при смене цели
+                RequestBounds(validatorData.model or "aqsi_cube", EditCurrentTarget)
+            end
+        end
+
+        -- Информация о границах
+        EditBoundsInfo = vgui.Create("DLabel", infoPanel)
+        EditBoundsInfo:SetPos(15, 70)
+        EditBoundsInfo:SetText("Границы: загрузка...")
+        EditBoundsInfo:SetTextColor(Color(150, 150, 150))
+        EditBoundsInfo:SetFont("DermaDefault")
+        EditBoundsInfo:SizeToContents()
+        
+        y = y + 115
+
+        -- Заголовок позиции
+        local posTitle = vgui.Create("DPanel", EditFrame)
+        posTitle:SetPos(15, y)
+        posTitle:SetSize(520, 30)
+        posTitle.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, Color(0, 120, 210, 40))
+            draw.SimpleText("ПОЗИЦИЯ (ограничена коллизией транспорта)", "DermaDefaultBold", 15, h/2, THEME.accentLight, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        end
+        y = y + 40
+
+        -- Функция для создания панели с слайдером
+        local function CreateSliderPanel(parent, yPos, label, min, max, currentVal, onChanged)
+            local panel = vgui.Create("DPanel", parent)
+            panel:SetPos(15, yPos)
+            panel:SetSize(520, 35)
+            panel.Paint = function(self, w, h)
+                draw.RoundedBox(4, 0, 0, w, h, Color(40, 40, 45, 255))
+            end
+
+            local lbl = vgui.Create("DLabel", panel)
+            lbl:SetPos(15, 9)
+            lbl:SetText(label .. ":")
+            lbl:SetTextColor(THEME.text)
+            lbl:SetFont("DermaDefaultBold")
+            lbl:SizeToContents()
+
+            local slider = vgui.Create("DNumSlider", panel)
+            slider:SetPos(50, 2)
+            slider:SetSize(380, 25)
+            slider:SetText("")
+            slider:SetMin(min)
+            slider:SetMax(max)
+            slider:SetDecimals(1)
+            slider:SetValue(currentVal)
+
+            local wang = vgui.Create("DNumberWang", panel)
+            wang:SetPos(440, 5)
+            wang:SetSize(65, 22)
+            wang:SetMin(min)
+            wang:SetMax(max)
+            wang:SetDecimals(1)
+            wang:SetValue(currentVal)
+
+            slider.OnValueChanged = function(sl, val)
+                wang:SetValue(val)
+                onChanged(val)
+            end
+
+            wang.OnValueChanged = function(wng, val)
+                slider:SetValue(val)
+                onChanged(val)
+            end
+
+            return {panel = panel, slider = slider, wang = wang}
+        end
+
+        -- Создаем слайдеры с большими временными границами
+        EditSliders = {}
+        
+        EditSliders.x = CreateSliderPanel(EditFrame, y, "X (вперед-назад)", -500, 500, EditCurrentPos.x, function(val) EditCurrentPos.x = val end)
+        y = y + spacing
+        EditSliders.y = CreateSliderPanel(EditFrame, y, "Y (влево-вправо)", -500, 500, EditCurrentPos.y, function(val) EditCurrentPos.y = val end)
+        y = y + spacing
+        EditSliders.z = CreateSliderPanel(EditFrame, y, "Z (вверх-вниз)", -500, 500, EditCurrentPos.z, function(val) EditCurrentPos.z = val end)
+        y = y + spacing + 10
+
+        -- Запрашиваем реальные границы с сервера (они обновят слайдеры)
+        RequestBounds(validatorData.model or "aqsi_cube", EditCurrentTarget)
+
+        -- Заголовок углов
+        local angTitle = vgui.Create("DPanel", EditFrame)
+        angTitle:SetPos(15, y)
+        angTitle:SetSize(520, 30)
+        angTitle.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, Color(0, 120, 210, 40))
+            draw.SimpleText("УГЛЫ (Без ограничений)", "DermaDefaultBold", 15, h/2, THEME.accentLight, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        end
+        y = y + 40
+
+        CreateSliderPanel(EditFrame, y, "Pitch", -180, 180, EditCurrentAng.p, function(val) EditCurrentAng.p = val end)
+        y = y + spacing
+        CreateSliderPanel(EditFrame, y, "Yaw", -180, 180, EditCurrentAng.y, function(val) EditCurrentAng.y = val end)
+        y = y + spacing
+        CreateSliderPanel(EditFrame, y, "Roll", -180, 180, EditCurrentAng.r, function(val) EditCurrentAng.r = val end)
+        y = y + spacing + 20
+
+        -- Кнопка Сохранить
+        local saveBtn = vgui.Create("DButton", EditFrame)
+        saveBtn:SetPos(15, y)
+        saveBtn:SetSize(250, 40)
+        saveBtn:SetText("")
+        saveBtn.Paint = function(self, w, h)
+            if self:IsHovered() then
+                draw.RoundedBox(6, 0, 0, w, h, THEME.accentLight)
+            else
+                draw.RoundedBox(6, 0, 0, w, h, THEME.success)
+            end
+            draw.SimpleText("СОХРАНИТЬ", "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        saveBtn.DoClick = function()
+            net.Start("svas_update_validator")
+                net.WriteEntity(MAIN_VEHICLE)
+                net.WriteInt(EditValidatorId, 32)
+                net.WriteVector(EditCurrentPos)
+                net.WriteAngle(EditCurrentAng)
+                net.WriteString(EditCurrentTarget)
+            net.SendToServer()
+            
+            CleanupEditFrame()
+            
+            timer.Simple(0.2, function()
+                RefreshValidatorList()
+            end)
+        end
+
+        -- Кнопка Отмена
+        local cancelBtn = vgui.Create("DButton", EditFrame)
+        cancelBtn:SetPos(285, y)
+        cancelBtn:SetSize(250, 40)
+        cancelBtn:SetText("")
+        cancelBtn.Paint = function(self, w, h)
+            if self:IsHovered() then
+                draw.RoundedBox(6, 0, 0, w, h, Color(255, 80, 80))
+            else
+                draw.RoundedBox(6, 0, 0, w, h, THEME.error)
+            end
+            draw.SimpleText("ОТМЕНА", "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        cancelBtn.DoClick = function()
+            CleanupEditFrame()
+        end
+        
+        -- Таймер для повторного запроса границ, если первый не дошел
+        timer.Simple(0.5, function()
+            if IsValid(EditFrame) and EditSliders then
+                -- Проверяем, обновились ли границы (если мин и макс все еще -500 и 500)
+                if EditSliders.x and IsValid(EditSliders.x.slider) then
+                    local currentMin = EditSliders.x.slider:GetMin()
+                    if currentMin <= -500 then
+                        -- Границы не обновились, пробуем еще раз
+                        RequestBounds(validatorData.model or "aqsi_cube", EditCurrentTarget)
+                    end
+                end
+            end
+        end)
+    end
+
+    -- Создание вкладки добавления валидатора
+    local function CreateAddValidatorTab(parent)
+        local panel = vgui.Create("DPanel", parent)
+        panel:Dock(FILL)
+        panel.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.secondary)
+        end
+
+        local modelLabel = vgui.Create("DLabel", panel)
+        modelLabel:SetPos(20, 20)
+        modelLabel:SetSize(380, 20)
+        modelLabel:SetText("Выберите модель валидатора:")
+        modelLabel:SetTextColor(THEME.text)
+        modelLabel:SetFont("DermaDefault")
+
+        local modelCombo = vgui.Create("DComboBox", panel)
+        modelCombo:SetPos(20, 50)
+        modelCombo:SetSize(380, 30)
+        modelCombo:SetValue("aqsi_cube")
+        modelCombo:AddChoice("aqsi_cube")
+        modelCombo:AddChoice("bm20")
+        modelCombo:SetTextColor(THEME.text)
+        modelCombo.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.background)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+        end
+
+        local hasTrailer = IsValid(CURRENT_TRAILER)
+        
+        local targetLabel = vgui.Create("DLabel", panel)
+        targetLabel:SetPos(20, 100)
+        targetLabel:SetSize(380, 20)
+        targetLabel:SetText("Выберите цель:")
+        targetLabel:SetTextColor(THEME.text)
+        targetLabel:SetFont("DermaDefault")
+
+        local targetCombo = vgui.Create("DComboBox", panel)
+        targetCombo:SetPos(20, 130)
+        targetCombo:SetSize(380, 30)
+        targetCombo:SetValue("Машина")
+        targetCombo:AddChoice("Машина")
+        
+        if hasTrailer then
+            targetCombo:AddChoice("Прицеп")
+        end
+        
+        targetCombo:SetTextColor(THEME.text)
+        targetCombo.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.background)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+        end
+
+        if not hasTrailer then
+            local noTrailerLabel = vgui.Create("DLabel", panel)
+            noTrailerLabel:SetPos(20, 165)
+            noTrailerLabel:SetSize(380, 20)
+            noTrailerLabel:SetText("Прицеп отсутствует")
+            noTrailerLabel:SetTextColor(THEME.disabled)
+            noTrailerLabel:SetFont("DermaDefault")
+        end
+
+        -- Информация о границах
+        local boundsInfoLabel = vgui.Create("DLabel", panel)
+        boundsInfoLabel:SetPos(20, 195)
+        boundsInfoLabel:SetSize(380, 60)
+        boundsInfoLabel:SetText("Границы: загрузка...")
+        boundsInfoLabel:SetTextColor(Color(150, 150, 150))
+        boundsInfoLabel:SetFont("DermaDefault")
+        
+        -- Обновление информации о границах при изменении модели или цели
+        local function UpdateBoundsInfo()
+            local selectedModel = string.lower(modelCombo:GetValue())
+            local target = targetCombo:GetValue() == "Прицеп" and "trailer" or "vehicle"
+            
+            net.Start("svas_get_validator_bounds")
+                net.WriteEntity(MAIN_VEHICLE)
+                net.WriteString(selectedModel)
+                net.WriteString(target)
+            net.SendToServer()
+        end
+        
+        modelCombo.OnSelect = function(panel, index, value)
+            UpdateBoundsInfo()
+        end
+        
+        targetCombo.OnSelect = function(panel, index, value)
+            UpdateBoundsInfo()
+        end
+        
+        -- Обработчик получения границ для панели добавления
+        net.Receive("svas_validator_bounds_info", function()
+            if not IsValid(boundsInfoLabel) then return end
+            
+            local bounds = net.ReadTable()
+            boundsInfoLabel:SetText(string.format("Границы перемещения:\nX: [%.0f, %.0f] | Y: [%.0f, %.0f] | Z: [%.0f, %.0f]", 
+                bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, bounds.minZ, bounds.maxZ))
+            boundsInfoLabel:SizeToContents()
+        end)
+
+        local add = vgui.Create("DButton", panel)
+        add:SetPos(20, 270)
+        add:SetSize(380, 40)
+        add:SetText("")
+        add.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, self:IsHovered() and THEME.accentLight or THEME.accent)
+            draw.SimpleText("СОЗДАТЬ ВАЛИДАТОР", "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        add.DoClick = function()
+            local selectedModel = string.lower(modelCombo:GetValue())
+            if selectedModel == "" then return end
+
+            local target = targetCombo:GetValue() == "Прицеп" and "trailer" or "vehicle"
+
+            net.Start("svas_create_validator")
+                net.WriteEntity(MAIN_VEHICLE)
+                net.WriteString(selectedModel)
+                net.WriteString(target)
+            net.SendToServer()
+            
+            timer.Simple(0.2, function()
+                RefreshValidatorList()
+            end)
+        end
+
+        -- Начальное обновление информации
+        UpdateBoundsInfo()
+
+        return panel
+    end
+
+    -- Создание главного окна
+    local function CreateMainFrame(data)
+        CURRENT_ENTITY = data.entity
+        CURRENT_TRAILER = data.trailerEntity
+        MAIN_VEHICLE = data.mainVehicle
+
+        if IsValid(SVAS_Frame) then
+            SVAS_Frame:Remove()
+        end
+
+        SVAS_Frame = vgui.Create("DFrame")
+        SVAS_Frame:SetSize(500, 600)
+        SVAS_Frame:Center()
+        SVAS_Frame:SetTitle("")
+        SVAS_Frame:ShowCloseButton(false)
+        SVAS_Frame:MakePopup()
+
+        SVAS_Frame.Paint = function(self, w, h)
+            draw.RoundedBox(8, 0, 0, w, h, THEME.background)
+            draw.RoundedBox(8, 0, 0, w, 35, THEME.secondary)
+            draw.SimpleText("SVAS VALIDATOR MANAGER", "DermaDefaultBold", 15, 10, THEME.accentLight)
+            surface.SetDrawColor(THEME.border)
+            surface.DrawOutlinedRect(0, 0, w, h)
+        end
+
+        local close = vgui.Create("DButton", SVAS_Frame)
+        close:SetSize(30, 25)
+        close:SetPos(460, 5)
+        close:SetText("")
+        close.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, self:IsHovered() and THEME.error or Color(0,0,0,0))
+            draw.SimpleText("X", "DermaDefaultBold", w/2, h/2, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+        close.DoClick = function()
+            SVAS_Frame:Remove()
+        end
+
+        local info = vgui.Create("DPanel", SVAS_Frame)
+        info:SetPos(15, 50)
+        info:SetSize(470, 100)
+        info.Paint = function(self, w, h)
+            draw.RoundedBox(6, 0, 0, w, h, THEME.secondary)
+            draw.SimpleText("Транспорт: " .. data.vehicleClass, "DermaDefaultBold", 15, 20, THEME.text)
+            draw.SimpleText("Название: " .. data.vehicleName, "DermaDefault", 15, 45, THEME.text)
+            
+            local trailerText = data.trailerClass ~= "" and data.trailerClass or "отсутствует"
+            if IsValid(CURRENT_TRAILER) then
+                trailerText = trailerText .. " (прикреплен)"
+            end
+            draw.SimpleText("Трейлер: " .. trailerText, "DermaDefault", 15, 70, THEME.text)
+        end
+
+        MAIN_TABS = vgui.Create("DPropertySheet", SVAS_Frame)
+        MAIN_TABS:SetPos(15, 165)
+        MAIN_TABS:SetSize(470, 415)
+
+        VALIDATOR_LIST_PANEL = vgui.Create("DScrollPanel")
+        CreateValidatorList(VALIDATOR_LIST_PANEL, data.validators)
+        
+        local addTab = CreateAddValidatorTab()
+
+        local settings = vgui.Create("DPanel")
+        settings.Paint = function(self, w, h)
+            draw.RoundedBox(4, 0, 0, w, h, THEME.secondary)
+            draw.SimpleText("Настройки транспорта", "DermaDefaultBold", w/2, h/2, THEME.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        end
+
+        MAIN_TABS:AddSheet("Валидаторы", VALIDATOR_LIST_PANEL, "icon16/group.png")
+        MAIN_TABS:AddSheet("Добавить", addTab, "icon16/add.png")
+        MAIN_TABS:AddSheet("Настройки", settings, "icon16/cog.png")
+    end
+
+    -- Обработчик получения границ для редактора
+    net.Receive("svas_validator_bounds_response", function()
+        local newBounds = net.ReadTable()
+        
+        -- Обновляем слайдеры и информацию
+        UpdateSliderBounds(newBounds)
+        
+        -- Проверяем, не выходит ли текущая позиция за новые границы
+        if EditCurrentPos then
+            EditCurrentPos.x = math.Clamp(EditCurrentPos.x, newBounds.minX, newBounds.maxX)
+            EditCurrentPos.y = math.Clamp(EditCurrentPos.y, newBounds.minY, newBounds.maxY)
+            EditCurrentPos.z = math.Clamp(EditCurrentPos.z, newBounds.minZ, newBounds.maxZ)
+            
+            -- Обновляем значения слайдеров
+            if EditSliders then
+                if EditSliders.x and IsValid(EditSliders.x.slider) then
+                    EditSliders.x.slider:SetValue(EditCurrentPos.x)
+                end
+                if EditSliders.y and IsValid(EditSliders.y.slider) then
+                    EditSliders.y.slider:SetValue(EditCurrentPos.y)
+                end
+                if EditSliders.z and IsValid(EditSliders.z.slider) then
+                    EditSliders.z.slider:SetValue(EditCurrentPos.z)
+                end
+            end
+        end
+    end)
+
+    -- Сетевые обработчики
+    net.Receive("svas_refresh_validators_response", function()
+        if IsValid(VALIDATOR_LIST_PANEL) then
+            local validators = net.ReadTable()
+            CreateValidatorList(VALIDATOR_LIST_PANEL, validators)
+        end
+    end)
+
+    net.Receive("validator_open_menu", function()
+        local entity = net.ReadEntity()
+        local vehicleClass = net.ReadString()
+        local vehicleName = net.ReadString()
+        local trailerClass = net.ReadString()
+        local trailerEntity = net.ReadEntity()
+        local mainVehicle = net.ReadEntity()
+        local validators = net.ReadTable()
+
+        CreateMainFrame({
+            entity = entity,
+            vehicleClass = vehicleClass,
+            vehicleName = vehicleName,
+            trailerClass = trailerClass,
+            trailerEntity = trailerEntity,
+            mainVehicle = mainVehicle,
+            validators = validators
+        })
+    end)
+
+    net.Receive("svas_open_edit_menu", function()
+        local entity = net.ReadEntity()
+        local validatorId = net.ReadInt(32)
+        local validatorData = net.ReadTable()
+
+        MAIN_VEHICLE = entity
+        CURRENT_ENTITY = entity
+        
+        if IsValid(entity) then
+            CURRENT_TRAILER = entity.SVASTrailer or nil
+        end
+        OpenEditValidatorFrame(validatorId, validatorData)
+    end)
+
 end
 
 if SERVER then
-    util.AddNetworkString("validator_tool_check_result")
-    util.AddNetworkString("validator_tool_clear")
-    util.AddNetworkString("validator_tool_request_gui")
-    util.AddNetworkString("validator_tool_open_gui")
-    util.AddNetworkString("validator_tool_install")
-    util.AddNetworkString("validator_tool_remove")
-    util.AddNetworkString("validator_tool_get_templates")
-    util.AddNetworkString("validator_tool_get_vehicle_info")
-    util.AddNetworkString("validator_tool_apply_template")
-    
-    net.Receive("validator_tool_request_gui", function(len, ply)
-        local ent = net.ReadEntity()
-        if not IsValid(ent) then
-            ply:ChatPrint("[Validator] Invalid target.")
-            return
-        end
 
-        local class = ent:GetClass()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class))
-        local allowed = data ~= nil
+    util.AddNetworkString("validator_open_menu")
+    util.AddNetworkString("svas_create_validator")
+    util.AddNetworkString("svas_remove_validator")
+    util.AddNetworkString("svas_edit_validator")
+    util.AddNetworkString("svas_update_validator")
+    util.AddNetworkString("svas_open_edit_menu")
+    util.AddNetworkString("svas_refresh_validators")
+    util.AddNetworkString("svas_refresh_validators_response")
+    util.AddNetworkString("svas_get_validator_bounds")
+    util.AddNetworkString("svas_validator_bounds_response")
+    util.AddNetworkString("svas_validator_bounds_info")
 
-        if not allowed then
-            ply:ChatPrint("[Validator] Vehicle not allowed for validators.")
-            return
-        end
+    local VALIDATOR_ID_COUNTER = 0
 
-        ent._Validators = ent._Validators or {}
-        local installed_count = #ent._Validators
-        local max_count = 6
+    local function GenerateValidatorID()
+        VALIDATOR_ID_COUNTER = VALIDATOR_ID_COUNTER + 1
+        return VALIDATOR_ID_COUNTER
+    end
 
-        net.Start("validator_tool_open_gui")
-            net.WriteEntity(ent)
-            net.WriteString(class or "")
-            net.WriteString(data.vehicle_name or "")
-            net.WriteInt(installed_count, 16)
-            net.WriteInt(max_count, 16)
-        net.Send(ply)
-    end)
+    local function SaveValidatorData(ent, data)
+        ent:SetNW2String("SVAS_Validators", util.TableToJSON(data))
+    end
 
-    net.Receive("validator_tool_install", function(len, ply)
-        local ent = net.ReadEntity()
-        local validatorName = net.ReadString()
-        local validatorModel = net.ReadString()
-
-        if not IsValid(ent) then
-            ply:ChatPrint("[Validator] Invalid target.")
-            return
-        end
-
-        local class = ent:GetClass()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class))
-        if not data then
-            ply:ChatPrint("[Validator] Class not allowed.")
-            return
-        end
-
-        ent._Validators = ent._Validators or {}
-        if #ent._Validators >= 6 then
-            ply:ChatPrint("[Validator] Maximum validators reached.")
-            return
-        end
-
-        table.insert(ent._Validators, { name = validatorName or "Unknown", model = validatorModel or "" })
-
-        ply:ChatPrint("[Validator] Validator installed: " .. (validatorName or "Unknown"))
-
-        net.Start("validator_tool_open_gui")
-            net.WriteEntity(ent)
-            net.WriteString(class or "")
-            net.WriteString(data.vehicle_name or "")
-            net.WriteInt(#ent._Validators, 16)
-            net.WriteInt(6, 16)
-        net.Send(ply)
-    end)
-
-    net.Receive("validator_tool_remove", function(len, ply)
-        local ent = net.ReadEntity()
-        local index = net.ReadInt(16)
-
-        if not IsValid(ent) then
-            ply:ChatPrint("[Validator] Invalid target.")
-            return
-        end
-
-        ent._Validators = ent._Validators or {}
-        if not ent._Validators[index] then
-            ply:ChatPrint("[Validator] Validator not found.")
-            return
-        end
-
-        table.remove(ent._Validators, index)
-        ply:ChatPrint("[Validator] Validator removed.")
-
-        local class = ent:GetClass()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class))
-        net.Start("validator_tool_open_gui")
-            net.WriteEntity(ent)
-            net.WriteString(class or "")
-            net.WriteString((data and data.vehicle_name) or "")
-            net.WriteInt(#ent._Validators, 16)
-            net.WriteInt(6, 16)
-        net.Send(ply)
-    end)
-
-    net.Receive("validator_tool_get_templates", function(len, ply)
-        local templates = sql.Query("SELECT * FROM ulx_shablon_valid_sv") or {}
-        net.Start("validator_tool_get_templates")
-        net.WriteTable(templates)
-        net.Send(ply)
-    end)
-
-    net.Receive("validator_tool_get_vehicle_info", function(len, ply)
-        local class = net.ReadString()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class)) or {}
-        net.Start("validator_tool_get_vehicle_info")
-        net.WriteTable(data)
-        net.Send(ply)
-    end)
-
-    net.Receive("validator_tool_apply_template", function(len, ply)
-        local ent = net.ReadEntity()
-        local templateName = net.ReadString()
+    local function GetMaxValidators(vehicleClass)
+        local query = "SELECT value_valid FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(vehicleClass)
+        local result = sql.Query(query)
         
-        if not IsValid(ent) then
-            ply:ChatPrint("[Validator] Invalid target.")
-            return
+        if result and result[1] and result[1].value_valid then
+            return tonumber(result[1].value_valid) or 5
         end
-
-        local template = sql.QueryRow("SELECT * FROM ulx_shablon_valid_sv WHERE name_shablon_valid = " .. sql.SQLStr(templateName))
         
-        if not template then
-            ply:ChatPrint("[Validator] Template not found: " .. templateName)
-            return
+        return 5
+    end
+
+    local function FindTrailer(vehicle)
+        if not IsValid(vehicle) then return nil end
+        
+        local children = vehicle:GetChildren()
+        for _, child in ipairs(children) do
+            if IsValid(child) then
+                local childClass = child:GetClass()
+                
+                local query = "SELECT class FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(childClass)
+                local result = sql.Query(query)
+                
+                if result and result[1] then
+                    local trailerQuery = "SELECT trailer_class FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(childClass)
+                    local trailerResult = sql.Query(trailerQuery)
+                    
+                    if trailerResult and trailerResult[1] and (trailerResult[1].trailer_class == "" or trailerResult[1].trailer_class == nil) then
+                        return child
+                    end
+                end
+            end
         end
-
-        if ent:GetClass() ~= template.class_ent then
-            ply:ChatPrint("[Validator] Template not compatible with this vehicle.")
-            return
-        end
-
-        ent._Validators = ent._Validators or {}
-        ent._Validators = {}
-
-        local appliedCount = 0
-        for i = 1, 6 do
-            local pos_x = template["val"..i.."_pos_x"]
-            local pos_y = template["val"..i.."_pos_y"]
-            local pos_z = template["val"..i.."_pos_z"]
+        
+        local vehicleClass = vehicle:GetClass()
+        local query = "SELECT trailer_class FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(vehicleClass)
+        local result = sql.Query(query)
+        
+        if result and result[1] and result[1].trailer_class and result[1].trailer_class != "" then
+            local trailerClass = result[1].trailer_class
             
-            if pos_x ~= nil and pos_y ~= nil and pos_z ~= nil then
-                table.insert(ent._Validators, {
-                    name = template.name_shablon_valid .. " Val" .. i,
-                    model = template.validator_model_path or "models/props_lab/reciever01b.mdl",
-                    pos = Vector(
-                        tonumber(pos_x) or 0,
-                        tonumber(pos_y) or 0, 
-                        tonumber(pos_z) or 0
-                    ),
-                    ang = Angle(
-                        tonumber(template["val"..i.."_ang_p"]) or 0,
-                        tonumber(template["val"..i.."_ang_y"]) or 0,
-                        tonumber(template["val"..i.."_ang_r"]) or 0
-                    )
-                })
-                appliedCount = appliedCount + 1
+            local nearbyEnts = ents.FindInSphere(vehicle:GetPos(), 500)
+            for _, ent in ipairs(nearbyEnts) do
+                if IsValid(ent) and ent != vehicle then
+                    if ent:GetClass() == trailerClass then
+                        return ent
+                    end
+                end
+            end
+            
+            for _, child in ipairs(children) do
+                if IsValid(child) and child:GetClass() == trailerClass then
+                    return child
+                end
             end
         end
-
-        ply:ChatPrint("[Validator] Template '" .. templateName .. "' applied. Installed " .. appliedCount .. " validators.")
-
-        local class = ent:GetClass()
-        local data = sql.QueryRow("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(class))
-        net.Start("validator_tool_open_gui")
-            net.WriteEntity(ent)
-            net.WriteString(class or "")
-            net.WriteString((data and data.vehicle_name) or "")
-            net.WriteInt(#ent._Validators, 16)
-            net.WriteInt(6, 16)
-        net.Send(ply)
-    end)
-    
-else
-    net.Receive("validator_tool_check_result", function()
-        local ent = net.ReadEntity()
-        local allowed = net.ReadBool()
-        local vehicleClass = net.ReadString()
-        local vehicleName = net.ReadString()
-        local validatorCount = net.ReadInt(16)
-        if not IsValid(ent) then return end
-
-        LocalPlayer().ValidatorTarget = ent
-        LocalPlayer().ValidatorAllowed = allowed
-        LocalPlayer().ValidatorClass = vehicleClass
-        LocalPlayer().ValidatorName = vehicleName
-        LocalPlayer().ValidatorCount = validatorCount
-        LocalPlayer().ValidatorAlpha = 255
-        LocalPlayer().ValidatorLastSeen = CurTime()
-    end)
-
-    net.Receive("validator_tool_clear", function()
-        LocalPlayer().ValidatorTarget = nil
-        LocalPlayer().ValidatorAllowed = nil
-        LocalPlayer().ValidatorClass = nil
-        LocalPlayer().ValidatorName = nil
-        LocalPlayer().ValidatorCount = nil
-        LocalPlayer().ValidatorLastSeen = CurTime()
-    end)
-end
-
-if CLIENT then
-    hook.Add("PostDrawTranslucentRenderables", "ValidatorTool3D2D", function()
-        local ply = LocalPlayer()
-        if not IsValid(ply) or not IsValid(ply:GetActiveWeapon()) then return end
-        local wep = ply:GetActiveWeapon()
-        if not wep:IsValid() or wep:GetClass() ~= "gmod_tool" or wep:GetMode() ~= "validator_tool" then return end
-
-        local ent = ply.ValidatorTarget
-        local allowed = ply.ValidatorAllowed
-        local class = ply.ValidatorClass
-        local name = ply.ValidatorName
-
-        if not IsValid(ent) or allowed == nil then return end
-
-        ply.ValidatorAlpha = Lerp(FrameTime() * 5, ply.ValidatorAlpha or 0, (CurTime() - (ply.ValidatorLastSeen or 0) > 1 and 0) or 255)
-        local alpha = math.Clamp(ply.ValidatorAlpha, 0, 255)
-        if alpha < 5 then return end
-
-        local classText = class or "unknown_class"
-        local subText = allowed and "ALLOWED FOR VALIDATORS" or "NOT ALLOWED FOR VALIDATORS"
-        local nameText = (allowed and name and name ~= "" and name ~= "Not found") and name or nil
-        local countText = allowed and ("Validators: " .. tostring(ply.ValidatorCount or 0) .. " / 6") or nil
-
-        local maxW = 0
-        local function GetWidth(font, text)
-            surface.SetFont(font)
-            return surface.GetTextSize(text)
-        end
-
-        maxW = math.max(maxW, GetWidth("ValidatorFontClass", classText))
-        if nameText then maxW = math.max(maxW, GetWidth("ValidatorFontName", nameText)) end
-        if countText then maxW = math.max(maxW, GetWidth("ValidatorFontSmall", countText)) end
-        maxW = math.max(maxW, GetWidth("ValidatorFontStatus", subText))
-
-        local padding = 180
-        local bgW = maxW + padding
-        local bgH = allowed and 300 or 200
-
-        local pos = ent:LocalToWorld(ent:OBBCenter() + Vector(0, 0, 40))
-        local ang = Angle(0, ply:EyeAngles().y - 90, 90)
-
-        local bgColor = Color(0, 0, 0, 170 * (alpha / 255))
-        local borderColor = allowed and Color(0, 255, 0, 220 * (alpha / 255)) or Color(255, 0, 0, 220 * (alpha / 255))
-        local subColor = allowed and Color(0, 255, 0, alpha) or Color(255, 0, 0, alpha)
-        local textColor = Color(255, 255, 255, alpha)
-
-        cam.IgnoreZ(true)
-
-        cam.Start3D2D(pos, ang, 0.09)
-            surface.SetDrawColor(bgColor)
-            surface.DrawRect(-bgW / 2, -bgH / 2, bgW, bgH)
-
-            surface.SetDrawColor(borderColor)
-            surface.DrawOutlinedRect(-bgW / 2, -bgH / 2, bgW, bgH, 4)
-
-            local y = -60
-            draw.SimpleText(classText, "ValidatorFontClass", 0, y, textColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-
-            if allowed and nameText then
-                y = y + 55
-                draw.SimpleText(nameText, "ValidatorFontName", 0, y, Color(220, 220, 220, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            end
-
-            if allowed and countText then
-                y = y + 45
-                draw.SimpleText(countText, "ValidatorFontSmall", 0, y, Color(240, 240, 240, alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            end
-
-            y = (allowed and y + 55 or y + 110)
-            draw.SimpleText(subText, "ValidatorFontStatus", 0, y, subColor, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-        cam.End3D2D()
-
-        cam.IgnoreZ(false)
-    end)
-end
-
-function TOOL:LeftClick(trace)
-    local ply = self:GetOwner()
-    if not IsValid(ply) then return false end
-
-    if CLIENT then
-        local ent = LocalPlayer().ValidatorTarget
-        if not IsValid(ent) then
-            chat.AddText(Color(255,100,100), "[Validator] ", Color(200,200,200), "No target selected.")
-            return true
-        end
-
-        if LocalPlayer().ValidatorAllowed == false then
-            Derma_Message("Vehicle not allowed for validators.", "Validator", "OK")
-            return true
-        end
-
-        net.Start("validator_tool_request_gui")
-        net.WriteEntity(ent)
-        net.SendToServer()
-        return true
-    end
-
-    return true
-end
-
-if CLIENT then
-    local blur = Material("pp/blurscreen")
-
-    local function DrawBlur(panel, amount)
-        local x, y = panel:LocalToScreen(0, 0)
-        local scrW, scrH = ScrW(), ScrH()
-
-        surface.SetDrawColor(255, 255, 255)
-        surface.SetMaterial(blur)
-
-        for i = 1, 3 do
-            blur:SetFloat("$blur", (i / 3) * (amount or 6))
-            blur:Recompute()
-            render.UpdateScreenEffectTexture()
-            surface.DrawTexturedRect(-x, -y, scrW, scrH)
-        end
-    end
-
-    local CurrentTemplates = {}
-    local CurrentVehicleInfo = {}
-    local ActiveTimers = {}
-
-    local function RequestTemplates()
-        net.Start("validator_tool_get_templates")
-        net.SendToServer()
-    end
-
-    local function RequestVehicleInfo(class)
-        net.Start("validator_tool_get_vehicle_info")
-        net.WriteString(class)
-        net.SendToServer()
-    end
-
-    local function StopAllTimers()
-        for timerName, _ in pairs(ActiveTimers) do
-            timer.Remove(timerName)
-        end
-        ActiveTimers = {}
-    end
-
-    local function HasValidatorCoordinates(template, index)
-        local pos_x = template["val"..index.."_pos_x"]
-        local pos_y = template["val"..index.."_pos_y"]
-        local pos_z = template["val"..index.."_pos_z"]
         
-        if pos_x == nil or pos_y == nil or pos_z == nil then
+        local constraints = constraint.GetTable(vehicle)
+        if constraints then
+            for _, c in ipairs(constraints) do
+                local other = nil
+                if c.Ent1 == vehicle then
+                    other = c.Ent2
+                elseif c.Ent2 == vehicle then
+                    other = c.Ent1
+                end
+                
+                if IsValid(other) and other != vehicle then
+                    local otherClass = other:GetClass()
+                    
+                    local checkQuery = "SELECT class FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(otherClass)
+                    local checkResult = sql.Query(checkQuery)
+                    
+                    if checkResult and checkResult[1] then
+                        local trailerCheckQuery = "SELECT trailer_class FROM " .. TABLE_SERVER .. " WHERE class = " .. sql.SQLStr(otherClass)
+                        local trailerCheckResult = sql.Query(trailerCheckQuery)
+                        
+                        if trailerCheckResult and trailerCheckResult[1] and (trailerCheckResult[1].trailer_class == "" or trailerCheckResult[1].trailer_class == nil) then
+                            return other
+                        end
+                    end
+                end
+            end
+        end
+        
+        return nil
+    end
+
+    local function FindMainVehicle(ent)
+        if not IsValid(ent) then return nil end
+        
+        local entClass = ent:GetClass()
+        
+        local query = "SELECT class FROM " .. TABLE_SERVER .. " WHERE trailer_class = " .. sql.SQLStr(entClass)
+        local result = sql.Query(query)
+        
+        if result and result[1] then
+            local mainClass = result[1].class
+            
+            local parent = ent:GetParent()
+            if IsValid(parent) and parent:GetClass() == mainClass then
+                return parent
+            end
+            
+            local constraints = constraint.GetTable(ent)
+            if constraints then
+                for _, c in ipairs(constraints) do
+                    local other = nil
+                    if c.Ent1 == ent then
+                        other = c.Ent2
+                    elseif c.Ent2 == ent then
+                        other = c.Ent1
+                    end
+                    
+                    if IsValid(other) and other:GetClass() == mainClass then
+                        return other
+                    end
+                end
+            end
+            
+            local nearbyEnts = ents.FindInSphere(ent:GetPos(), 500)
+            for _, nearby in ipairs(nearbyEnts) do
+                if IsValid(nearby) and nearby:GetClass() == mainClass then
+                    return nearby
+                end
+            end
+        end
+        
+        return ent
+    end
+
+    local function GetMainVehicle(ent)
+        if IsValid(ent.SVASMainVehicle) then
+            return ent.SVASMainVehicle
+        end
+        
+        local mainVehicle = FindMainVehicle(ent)
+        
+        if IsValid(mainVehicle) then
+            mainVehicle.SVASMainVehicle = mainVehicle
+            ent.SVASMainVehicle = mainVehicle
+            
+            if mainVehicle != ent then
+                mainVehicle.SVASTrailer = ent
+                ent.SVASTrailer = ent
+            end
+            
+            return mainVehicle
+        end
+        
+        return ent
+    end
+
+    local function GetValidatorModelSize(modelName)
+        local modelSizes = {
+            ["aqsi_cube"] = Vector(25, 25, 30),
+            ["bm20"] = Vector(35, 35, 40)
+        }
+        
+        return modelSizes[string.lower(modelName)] or Vector(30, 30, 30)
+    end
+
+    local function CalculateValidatorBounds(vehicle, validatorModel)
+        local mins, maxs = vehicle:GetCollisionBounds()
+        local validatorSize = GetValidatorModelSize(validatorModel)
+        
+        local bounds = {
+            minX = mins.x - validatorSize.x / 2,
+            maxX = maxs.x + validatorSize.x / 2,
+            minY = mins.y - validatorSize.y / 2,
+            maxY = maxs.y + validatorSize.y / 2,
+            minZ = mins.z - validatorSize.z / 2,
+            maxZ = maxs.z + validatorSize.z / 2
+        }
+        
+        local margin = 5
+        bounds.minX = bounds.minX + margin
+        bounds.maxX = bounds.maxX - margin
+        bounds.minY = bounds.minY + margin
+        bounds.maxY = bounds.maxY - margin
+        bounds.minZ = bounds.minZ + margin
+        bounds.maxZ = bounds.maxZ - margin
+        
+        bounds.minX = math.Round(bounds.minX, 1)
+        bounds.maxX = math.Round(bounds.maxX, 1)
+        bounds.minY = math.Round(bounds.minY, 1)
+        bounds.maxY = math.Round(bounds.maxY, 1)
+        bounds.minZ = math.Round(bounds.minZ, 1)
+        bounds.maxZ = math.Round(bounds.maxZ, 1)
+        
+        return bounds
+    end
+
+    local function FindValidatorByID(mainVehicle, validatorId)
+        local allEnts = ents.GetAll()
+        for _, ent in ipairs(allEnts) do
+            if IsValid(ent) and ent.ValidatorData and ent.ValidatorData.validatorID == validatorId then
+                if ent.ValidatorData.parentVehicle == mainVehicle then
+                    return ent
+                end
+            end
+        end
+        return nil
+    end
+
+    local function SpawnValidatorOnVehicle(vehicle, validatorData)
+        local entityClass = string.lower(validatorData.model) == "bm20" and "bm20" or "aqsi_cube"
+        
+        local mainVehicle = GetMainVehicle(vehicle)
+        
+        local parentEnt = mainVehicle
+        if validatorData.target == "trailer" then
+            local trailer = mainVehicle.SVASTrailer
+            if not IsValid(trailer) then
+                trailer = FindTrailer(mainVehicle)
+                if IsValid(trailer) then
+                    mainVehicle.SVASTrailer = trailer
+                    trailer.SVASMainVehicle = mainVehicle
+                end
+            end
+            
+            if IsValid(trailer) then
+                parentEnt = trailer
+            end
+        end
+        
+        local worldPos = parentEnt:LocalToWorld(validatorData.position)
+        local worldAng = parentEnt:LocalToWorldAngles(validatorData.angles)
+        
+        local validatorEnt = ents.Create(entityClass)
+        if not IsValid(validatorEnt) then 
+            return nil
+        end
+        
+        validatorEnt:SetPos(worldPos)
+        validatorEnt:SetAngles(worldAng)
+        validatorEnt:Spawn()
+        validatorEnt:Activate()
+        
+        validatorEnt:SetMoveType(MOVETYPE_NONE)
+        validatorEnt:SetSolid(SOLID_VPHYSICS)
+        
+        local phys = validatorEnt:GetPhysicsObject()
+        if IsValid(phys) then
+            phys:EnableGravity(false)
+            phys:EnableDrag(false)
+            phys:Wake()
+        end
+        
+        validatorEnt:SetParent(parentEnt)
+        validatorEnt:SetLocalPos(validatorData.position)
+        validatorEnt:SetLocalAngles(validatorData.angles)
+        
+        constraint.Weld(parentEnt, validatorEnt, 0, 0, 0, true, false)
+        
+        if not validatorData.validatorID then
+            validatorData.validatorID = GenerateValidatorID()
+        end
+        
+        validatorEnt.ValidatorData = {
+            model = validatorData.model,
+            position = validatorData.position,
+            angles = validatorData.angles,
+            target = validatorData.target or "vehicle",
+            parentVehicle = mainVehicle,
+            actualParent = parentEnt,
+            validatorID = validatorData.validatorID
+        }
+        
+        return validatorEnt
+    end
+
+    local function RemoveValidatorByID(mainVehicle, validatorId)
+        local validatorEnt = FindValidatorByID(mainVehicle, validatorId)
+        if IsValid(validatorEnt) then
+            constraint.RemoveConstraints(validatorEnt, "Weld")
+            validatorEnt:SetParent(nil)
+            validatorEnt:Remove()
+        end
+    end
+
+    function addorrm(com, model, imen, ent, num, updateData)
+        local mainVehicle = GetMainVehicle(ent)
+        
+        if com == "add" then
+            if IsValid(mainVehicle) then
+                if not mainVehicle.Validators then
+                    mainVehicle.Validators = {}
+                end
+                
+                local maxValidators = GetMaxValidators(mainVehicle:GetClass())
+                
+                if #mainVehicle.Validators < maxValidators then
+                    local localPos = Vector(0, 0, 0)
+                    local localAng = Angle(0, 0, 0)
+                    
+                    local base = {
+                        ["model"] = string.lower(model),
+                        ["position"] = localPos,
+                        ["angles"] = localAng,
+                        ["immedenabled"] = imen,
+                        ["target"] = updateData or "vehicle",
+                        ["validatorID"] = GenerateValidatorID()
+                    }
+                    table.insert(mainVehicle.Validators, base)
+                    SaveValidatorData(mainVehicle, mainVehicle.Validators)
+                    
+                    SpawnValidatorOnVehicle(mainVehicle, base)
+                    
+                    return true
+                else
+                    return false
+                end
+            else
+                return false
+            end
+        elseif com == "rm" then
+            if IsValid(mainVehicle) and mainVehicle.Validators then
+                if num and mainVehicle.Validators[num] then
+                    local validatorData = mainVehicle.Validators[num]
+                    
+                    if validatorData.validatorID then
+                        RemoveValidatorByID(mainVehicle, validatorData.validatorID)
+                    end
+                    
+                    table.remove(mainVehicle.Validators, num)
+                    SaveValidatorData(mainVehicle, mainVehicle.Validators)
+                    
+                    return true
+                end
+            end
             return false
         end
         
-        local num_x = tonumber(pos_x)
-        local num_y = tonumber(pos_y)
-        local num_z = tonumber(pos_z)
-        
-        return num_x ~= nil and num_y ~= nil and num_z ~= nil
+        return false
     end
 
-    local function CountValidatorsInTemplate(template)
-        local count = 0
-        for i = 1, 6 do
-            if HasValidatorCoordinates(template, i) then
-                count = count + 1
+    net.Receive("svas_get_validator_bounds", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local modelName = net.ReadString()
+        local target = net.ReadString() or "vehicle"
+        
+        local mainVehicle = GetMainVehicle(vehicle)
+        if not IsValid(mainVehicle) then return end
+        
+        local targetEnt = mainVehicle
+        if target == "trailer" then
+            local trailer = mainVehicle.SVASTrailer or FindTrailer(mainVehicle)
+            if IsValid(trailer) then
+                targetEnt = trailer
             end
         end
-        return count
-    end
-
-    net.Receive("validator_tool_get_templates", function()
-        CurrentTemplates = net.ReadTable() or {}
+        
+        local bounds = CalculateValidatorBounds(targetEnt, modelName)
+        
+        -- Отправляем оба ответа
+        net.Start("svas_validator_bounds_response")
+            net.WriteTable(bounds)
+        net.Send(ply)
+        
+        net.Start("svas_validator_bounds_info")
+            net.WriteTable(bounds)
+        net.Send(ply)
     end)
 
-    net.Receive("validator_tool_get_vehicle_info", function()
-        CurrentVehicleInfo = net.ReadTable() or {}
+    net.Receive("svas_refresh_validators", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local mainVehicle = GetMainVehicle(vehicle)
+        
+        if not IsValid(mainVehicle) then return end
+        
+        if not mainVehicle.Validators then
+            mainVehicle.Validators = {}
+        end
+        
+        net.Start("svas_refresh_validators_response")
+            net.WriteTable(mainVehicle.Validators)
+        net.Send(ply)
     end)
 
-    local function OpenValidatorMenu(class, vehicle_name, ent, installed_count, max_count)
-        if not IsValid(ent) then return end
+    net.Receive("svas_create_validator", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local validatorType = net.ReadString()
+        local target = net.ReadString() or "vehicle"
+        local mainVehicle = GetMainVehicle(vehicle)
 
-        if IsValid(ValidatorMenu) then
-            ValidatorMenu:Remove()
-            StopAllTimers()
-        end
+        if not IsValid(mainVehicle) then return end
 
-        local w, h = 970, 750
-        local frame = vgui.Create("DFrame")
-        ValidatorMenu = frame
-        frame:SetSize(w, h)
-        frame:Center()
-        frame:MakePopup()
-        frame:SetDraggable(false)
-        frame:ShowCloseButton(false)
-        frame:SetTitle("")
+        local success = addorrm("add", validatorType, false, mainVehicle, nil, target)
         
-        local contentPanel
+        if success then
+            ply:ChatPrint("[SVAS] Валидатор создан на " .. (target == "trailer" and "прицепе" or "машине") .. ".")
+        else
+            ply:ChatPrint("[SVAS] Не удалось создать валидатор.")
+        end
+    end)
+
+    net.Receive("svas_remove_validator", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local num = net.ReadInt(32)
+        local mainVehicle = GetMainVehicle(vehicle)
+
+        if not IsValid(mainVehicle) then return end
+
+        local success = addorrm("rm", nil, nil, mainVehicle, num)
         
-        frame.Paint = function(s, ww, hh)
-            DrawBlur(s, 6)
-            surface.SetDrawColor(15, 15, 15, 230)
-            surface.DrawRect(0, 0, ww, hh)
-            surface.SetDrawColor(0, 180, 255, 4)
-            surface.DrawOutlinedRect(0, 0, ww, hh, 2)
+        if success then
+            ply:ChatPrint("[SVAS] Валидатор #" .. num .. " удален.")
+        else
+            ply:ChatPrint("[SVAS] Не удалось удалить валидатор.")
+        end
+    end)
+
+    net.Receive("svas_edit_validator", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local num = net.ReadInt(32)
+        local mainVehicle = GetMainVehicle(vehicle)
+
+        if not IsValid(mainVehicle) then return end
+
+        if not mainVehicle.Validators then
+            mainVehicle.Validators = {}
         end
 
-        local header = vgui.Create("DPanel", frame)
-        header:Dock(TOP)
-        header:SetTall(70)
-        header.Paint = function(s, ww, hh)
-            surface.SetDrawColor(25, 25, 25, 240)
-            surface.DrawRect(0, 0, ww, hh)
-            draw.SimpleText("VALIDATOR MANAGER", "Trebuchet24", ww / 2, hh / 2, Color(255, 255, 255), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+        if num and mainVehicle.Validators[num] then
+            net.Start("svas_open_edit_menu")
+                net.WriteEntity(mainVehicle)
+                net.WriteInt(num, 32)
+                net.WriteTable(mainVehicle.Validators[num])
+            net.Send(ply)
+        else
+            ply:ChatPrint("[SVAS] Валидатор #" .. num .. " не найден!")
+        end
+    end)
+
+    net.Receive("svas_update_validator", function(_, ply)
+        local vehicle = net.ReadEntity()
+        local num = net.ReadInt(32)
+        local newPos = net.ReadVector()
+        local newAng = net.ReadAngle()
+        local newTarget = net.ReadString() or "vehicle"
+        local mainVehicle = GetMainVehicle(vehicle)
+
+        if not IsValid(mainVehicle) then return end
+
+        if not mainVehicle.Validators then
+            mainVehicle.Validators = {}
         end
 
-        local infoPanel = vgui.Create("DPanel", frame)
-        infoPanel:Dock(TOP)
-        infoPanel:SetTall(50)
-        infoPanel:DockMargin(10, 5, 10, 5)
-        infoPanel.Paint = function(s, ww, hh)
-            surface.SetDrawColor(35, 35, 35, 220)
-            surface.DrawRect(0, 0, ww, hh)
-            surface.SetDrawColor(0, 150, 255, 40)
-            surface.DrawOutlinedRect(0, 0, ww, hh, 1)
+        if num and mainVehicle.Validators[num] then
+            local validatorData = mainVehicle.Validators[num]
             
-            draw.SimpleText("Class: " .. (class or "N/A"), "DermaDefault", 10, hh / 2 - 8, Color(255,255,255), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-            draw.SimpleText("Vehicle: " .. (vehicle_name or "Unknown"), "DermaDefault", 10, hh / 2 + 8, Color(200,200,200), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-            draw.SimpleText("Validators: " .. (installed_count or 0) .. " / " .. (max_count or 6), "DermaDefault", ww - 10, hh / 2, Color(180, 180, 180), TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-        end
-
-        local tabPanel = vgui.Create("DPanel", frame)
-        tabPanel:Dock(TOP)
-        tabPanel:SetTall(45)
-        tabPanel:DockMargin(10, 0, 10, 5)
-        tabPanel.Paint = function(s, ww, hh)
-            surface.SetDrawColor(30, 30, 30, 200)
-            surface.DrawRect(0, 0, ww, hh)
-        end
-
-        local tabs = {
-            {"INSTALLED VALIDATORS", true},
-            {"TEMPLATES", false},
-            {"NEW TEMPLATE", false},
-            {"SETTINGS", false},
-            {"VEHICLE INFO", false}
-        }
-
-        local tabButtons = {}
-        local activeTab = 1
-
-        local tabWidths = {200, 130, 140, 110, 140}
-
-        contentPanel = vgui.Create("DPanel", frame)
-        contentPanel:Dock(FILL)
-        contentPanel:DockMargin(10, 0, 10, 10)
-        contentPanel.Paint = function(s, ww, hh)
-            surface.SetDrawColor(25, 25, 25, 200)
-            surface.DrawRect(0, 0, ww, hh)
-        end
-
-        local function UpdateContent()
-            if not IsValid(contentPanel) then return end
+            local targetEnt = mainVehicle
+            if newTarget == "trailer" then
+                local trailer = mainVehicle.SVASTrailer or FindTrailer(mainVehicle)
+                if IsValid(trailer) then
+                    targetEnt = trailer
+                end
+            end
+            local bounds = CalculateValidatorBounds(targetEnt, validatorData.model)
             
-            contentPanel:Clear()
+            -- Применяем ограничения на сервере
+            newPos.x = math.Clamp(newPos.x, bounds.minX, bounds.maxX)
+            newPos.y = math.Clamp(newPos.y, bounds.minY, bounds.maxY)
+            newPos.z = math.Clamp(newPos.z, bounds.minZ, bounds.maxZ)
             
-            if activeTab == 1 then
-                local listHeader = vgui.Create("DLabel", contentPanel)
-                listHeader:SetText("Installed Validators:")
-                listHeader:SetFont("DermaDefaultBold")
-                listHeader:SetTextColor(Color(255, 255, 255))
-                listHeader:Dock(TOP)
-                listHeader:SetTall(30)
-                listHeader:DockMargin(10, 10, 10, 5)
-
-
-                local addValidator = vgui.Create("DButton", contentPanel)
-                addValidator:SetText("ADD VALIDATOR")
-                addValidator:Dock(TOP)
-                addValidator:SetTall(34)
-                addValidator:DockMargin(10, 0, 10, 8)
-                addValidator.DoClick = function()
-                    local dialog = vgui.Create("DFrame")
-                    dialog:SetSize(700, 500)
-                    dialog:Center()
-                    dialog:SetTitle("Install validator")
-                    dialog:MakePopup()
-                    local preview = vgui.Create("DModelPanel", dialog)
-                    preview:SetPos(15, 40)
-                    preview:SetSize(260, 420)
-                    local function AddEntry(labelText, value, x, y, width)
-                        local label = vgui.Create("DLabel", dialog)
-                        label:SetText(labelText)
-                        label:SetPos(x, y)
-                        label:SizeToContents()
-                        local entry = vgui.Create("DTextEntry", dialog)
-                        entry:SetPos(x, y + 18)
-                        entry:SetSize(width or 110, 26)
-                        entry:SetText(tostring(value or 0))
-                        return entry
-                    end
-                    local nameEntry = AddEntry("Name", "Validator", 295, 55, 360)
-                    local modelEntry = AddEntry("Model path", "models/props_lab/reciever01b.mdl", 295, 110, 360)
-                    preview:SetModel(modelEntry:GetValue())
-                    function preview:LayoutEntity() return end
-                    modelEntry.OnEnter = function(self)
-                        if util.IsValidModel(self:GetValue()) then preview:SetModel(self:GetValue()) end
-                    end
-                    local px = AddEntry("Position X", 0, 295, 175, 110)
-                    local py = AddEntry("Position Y", 0, 420, 175, 110)
-                    local pz = AddEntry("Position Z", 0, 545, 175, 110)
-                    local ap = AddEntry("Angle P", 0, 295, 245, 110)
-                    local ay = AddEntry("Angle Y", 0, 420, 245, 110)
-                    local ar = AddEntry("Angle R", 0, 545, 245, 110)
-                    local place = vgui.Create("DButton", dialog)
-                    place:SetText("Install")
-                    place:SetPos(295, 330)
-                    place:SetSize(150, 36)
-                    place.DoClick = function()
-                        local function Number(entry) return tonumber(entry:GetValue()) end
-                        local x, y, z = Number(px), Number(py), Number(pz)
-                        local p, yaw, r = Number(ap), Number(ay), Number(ar)
-                        if not x or not y or not z or not p or not yaw or not r then
-                            Derma_Message("Position and angle values must be numeric.", "Validator", "OK")
-                            return
+            validatorData.position = newPos
+            validatorData.angles = newAng
+            
+            local targetChanged = (validatorData.target ~= newTarget)
+            validatorData.target = newTarget
+            
+            SaveValidatorData(mainVehicle, mainVehicle.Validators)
+            
+            local validatorEnt = nil
+            if validatorData.validatorID then
+                validatorEnt = FindValidatorByID(mainVehicle, validatorData.validatorID)
+            end
+            
+            if IsValid(validatorEnt) then
+                if targetChanged then
+                    local newParent = mainVehicle
+                    if newTarget == "trailer" then
+                        local trailer = mainVehicle.SVASTrailer or FindTrailer(mainVehicle)
+                        if IsValid(trailer) then
+                            newParent = trailer
                         end
-                        net.Start("validator_tool_install")
-                        net.WriteEntity(ent)
-                        net.WriteString(nameEntry:GetValue())
-                        net.WriteString(modelEntry:GetValue())
-                        net.WriteVector(Vector(x, y, z))
-                        net.WriteAngle(Angle(p, yaw, r))
-                        net.SendToServer()
-                        dialog:Close()
+                    end
+                    
+                    if validatorEnt:GetParent() ~= newParent then
+                        constraint.RemoveConstraints(validatorEnt, "Weld")
+                        validatorEnt:SetParent(newParent)
+                        constraint.Weld(newParent, validatorEnt, 0, 0, 0, true, false)
+                        validatorEnt.ValidatorData.actualParent = newParent
                     end
                 end
-
-                local installedScroll = vgui.Create("DScrollPanel", contentPanel)
-                installedScroll:Dock(FILL)
-                installedScroll:DockMargin(10, 0, 10, 10)
-
-                local function RefreshInstalledList()
-                    if not IsValid(installedScroll) then return end
-                    
-                    installedScroll:Clear()
-                    
-                    local vals = ent._Validators or {}
-                    if #vals == 0 then
-                        local emptyLabel = vgui.Create("DLabel", installedScroll)
-                        emptyLabel:SetText("No validators installed")
-                        emptyLabel:SetFont("DermaDefault")
-                        emptyLabel:SetTextColor(Color(150, 150, 150))
-                        emptyLabel:SetContentAlignment(5)
-                        emptyLabel:Dock(TOP)
-                        emptyLabel:SetTall(60)
-                        emptyLabel:DockMargin(0, 10, 0, 0)
-                        return
-                    end
-
-                    for i, validator in ipairs(vals) do
-                        local validatorPanel = vgui.Create("DPanel", installedScroll)
-                        validatorPanel:Dock(TOP)
-                        validatorPanel:SetTall(80)
-                        validatorPanel:DockMargin(0, 0, 0, 5)
-                        validatorPanel.Paint = function(s, ww, hh)
-                            surface.SetDrawColor(40, 40, 40, 220)
-                            surface.DrawRect(0, 0, ww, hh)
-                            surface.SetDrawColor(0, 120, 255, 60)
-                            surface.DrawOutlinedRect(0, 0, ww, hh, 1)
-                        end
-
-                        local modelPanel = vgui.Create("DModelPanel", validatorPanel)
-                        modelPanel:SetSize(70, 70)
-                        modelPanel:SetPos(5, 5)
-                        modelPanel:SetModel(validator.model or "models/props_lab/reciever01b.mdl")
-                        function modelPanel:LayoutEntity() return end
-
-                        local nameLabel = vgui.Create("DLabel", validatorPanel)
-                        nameLabel:SetText(validator.name or "Unknown Validator")
-                        nameLabel:SetFont("DermaDefaultBold")
-                        nameLabel:SetTextColor(Color(255, 255, 255))
-                        nameLabel:SetPos(85, 15)
-                        nameLabel:SizeToContents()
-
-                        local modelLabel = vgui.Create("DLabel", validatorPanel)
-                        modelLabel:SetText("Model: " .. (validator.model or "Unknown"))
-                        modelLabel:SetFont("DermaDefault")
-                        modelLabel:SetTextColor(Color(180, 180, 180))
-                        modelLabel:SetPos(85, 35)
-                        modelLabel:SizeToContents()
-
-
-                        local editBtn = vgui.Create("DButton", validatorPanel)
-                        editBtn:SetText("Edit")
-                        editBtn:SetSize(85, 30)
-                        editBtn:SetPos(validatorPanel:GetWide() - 285, 25)
-                        editBtn.DoClick = function()
-                            local dialog = vgui.Create("DFrame")
-                            dialog:SetSize(700, 500)
-                            dialog:Center()
-                            dialog:SetTitle("Edit validator")
-                            dialog:MakePopup()
-                            local preview = vgui.Create("DModelPanel", dialog)
-                            preview:SetPos(15, 40)
-                            preview:SetSize(260, 420)
-                            preview:SetModel(validator.model or "models/props_lab/reciever01b.mdl")
-                            function preview:LayoutEntity() return end
-                            local mn, mx = preview.Entity:GetRenderBounds()
-                            local center = (mn + mx) * 0.5
-                            preview:SetLookAt(center)
-                            preview:SetCamPos(center + Vector(50, 50, 35))
-                            local function AddEntry(labelText, value, x, y, width)
-                                local label = vgui.Create("DLabel", dialog)
-                                label:SetText(labelText)
-                                label:SetPos(x, y)
-                                label:SizeToContents()
-                                local entry = vgui.Create("DTextEntry", dialog)
-                                entry:SetPos(x, y + 18)
-                                entry:SetSize(width or 110, 26)
-                                entry:SetText(tostring(value or 0))
-                                return entry
-                            end
-                            local nameEntry = AddEntry("Name", validator.name or "Validator", 295, 55, 360)
-                            local modelEntry = AddEntry("Model path", validator.model or "", 295, 110, 360)
-                            local pos = isvector(validator.pos) and validator.pos or Vector(0, 0, 0)
-                            local ang = isangle(validator.ang) and validator.ang or Angle(0, 0, 0)
-                            local px = AddEntry("Position X", pos.x, 295, 175, 110)
-                            local py = AddEntry("Position Y", pos.y, 420, 175, 110)
-                            local pz = AddEntry("Position Z", pos.z, 545, 175, 110)
-                            local ap = AddEntry("Angle P", ang.p, 295, 245, 110)
-                            local ay = AddEntry("Angle Y", ang.y, 420, 245, 110)
-                            local ar = AddEntry("Angle R", ang.r, 545, 245, 110)
-                            local save = vgui.Create("DButton", dialog)
-                            save:SetText("Save changes")
-                            save:SetPos(295, 330)
-                            save:SetSize(170, 36)
-                            save.DoClick = function()
-                                local function Number(entry)
-                                    local value = tonumber(entry:GetValue())
-                                    return value and math.Clamp(value, -1000, 1000) or nil
-                                end
-                                local x, y, z = Number(px), Number(py), Number(pz)
-                                local p, yaw, r = Number(ap), Number(ay), Number(ar)
-                                if not x or not y or not z or not p or not yaw or not r then
-                                    Derma_Message("Position and angle values must be numeric.", "Validator", "OK")
-                                    return
-                                end
-                                net.Start("validator_tool_edit")
-                                net.WriteEntity(ent)
-                                net.WriteString(validator.id or "")
-                                net.WriteString(nameEntry:GetValue())
-                                net.WriteString(modelEntry:GetValue())
-                                net.WriteVector(Vector(x, y, z))
-                                net.WriteAngle(Angle(p, yaw, r))
-                                net.SendToServer()
-                                dialog:Close()
-                            end
-                        end
-
-                        local accessBtn = vgui.Create("DButton", validatorPanel)
-                        accessBtn:SetText("Access")
-                        accessBtn:SetSize(85, 30)
-                        accessBtn:SetPos(validatorPanel:GetWide() - 195, 25)
-                        accessBtn.DoClick = function()
-                            local dialog = vgui.Create("DFrame")
-                            dialog:SetSize(390, 220)
-                            dialog:Center()
-                            dialog:SetTitle("Validator permissions")
-                            dialog:MakePopup()
-                            local steamEntry = vgui.Create("DTextEntry", dialog)
-                            steamEntry:SetPos(15, 45)
-                            steamEntry:SetSize(360, 28)
-                            steamEntry:SetPlaceholderText("SteamID (STEAM_0:...)")
-                            local editCheck = vgui.Create("DCheckBoxLabel", dialog)
-                            editCheck:SetPos(15, 90)
-                            editCheck:SetText("Allow editing")
-                            editCheck:SetValue(0)
-                            editCheck:SizeToContents()
-                            local deleteCheck = vgui.Create("DCheckBoxLabel", dialog)
-                            deleteCheck:SetPos(15, 120)
-                            deleteCheck:SetText("Allow deleting")
-                            deleteCheck:SetValue(0)
-                            deleteCheck:SizeToContents()
-                            local apply = vgui.Create("DButton", dialog)
-                            apply:SetText("Apply permissions")
-                            apply:SetPos(15, 165)
-                            apply:SetSize(160, 30)
-                            apply.DoClick = function()
-                                local steamID = string.Trim(steamEntry:GetValue())
-                                if steamID == "" then return end
-                                for _, right in ipairs({"edit", "delete"}) do
-                                    net.Start("validator_tool_permission")
-                                    net.WriteEntity(ent)
-                                    net.WriteString(validator.id or "")
-                                    net.WriteString(steamID)
-                                    net.WriteString(right)
-                                    net.WriteBool(right == "edit" and editCheck:GetChecked() or deleteCheck:GetChecked())
-                                    net.SendToServer()
-                                end
-                                dialog:Close()
-                            end
-                        end
-
-                        local removeBtn = vgui.Create("DButton", validatorPanel)
-                        removeBtn:SetText("Remove")
-                        removeBtn:SetFont("DermaDefault")
-                        removeBtn:SetSize(100, 30)
-                        removeBtn:SetPos(validatorPanel:GetWide() - 110, 25)
-                        removeBtn.Paint = function(s, ww, hh)
-                            surface.SetDrawColor(200, 60, 60, 180)
-                            surface.DrawRect(0, 0, ww, hh)
-                        end
-                        removeBtn.DoClick = function()
-                            Derma_Query("Remove validator '" .. (validator.name or "Unknown") .. "'?", "Confirmation",
-                                "Yes", function()
-                                    net.Start("validator_tool_remove")
-                                    net.WriteEntity(ent)
-                                    net.WriteInt(i, 16)
-                                    net.SendToServer()
-                                end,
-                                "No", function() end
-                            )
-                        end
-                    end
-                end
-                RefreshInstalledList()
-
-            elseif activeTab == 2 then
-                RequestTemplates()
                 
-                local listHeader = vgui.Create("DLabel", contentPanel)
-                listHeader:SetText("Available Templates:")
-                listHeader:SetFont("DermaDefaultBold")
-                listHeader:SetTextColor(Color(255, 255, 255))
-                listHeader:Dock(TOP)
-                listHeader:SetTall(30)
-                listHeader:DockMargin(10, 10, 10, 5)
-
-                local templatesScroll = vgui.Create("DScrollPanel", contentPanel)
-                templatesScroll:Dock(FILL)
-                templatesScroll:DockMargin(10, 0, 10, 10)
-
-                local function RefreshTemplatesList()
-                    if not IsValid(templatesScroll) then return end
-                    
-                    templatesScroll:Clear()
-                    
-                    if #CurrentTemplates == 0 then
-                        local emptyLabel = vgui.Create("DLabel", templatesScroll)
-                        emptyLabel:SetText("No templates available")
-                        emptyLabel:SetFont("DermaDefault")
-                        emptyLabel:SetTextColor(Color(150, 150, 150))
-                        emptyLabel:SetContentAlignment(5)
-                        emptyLabel:Dock(TOP)
-                        emptyLabel:SetTall(60)
-                        emptyLabel:DockMargin(0, 10, 0, 0)
-                        return
-                    end
-
-                    for i, template in ipairs(CurrentTemplates) do
-                        local templatePanel = vgui.Create("DPanel", templatesScroll)
-                        templatePanel:Dock(TOP)
-                        templatePanel:SetTall(140)
-                        templatePanel:DockMargin(0, 0, 0, 5)
-                        templatePanel.Paint = function(s, ww, hh)
-                            surface.SetDrawColor(40, 40, 40, 220)
-                            surface.DrawRect(0, 0, ww, hh)
-                            surface.SetDrawColor(0, 150, 255, 60)
-                            surface.DrawOutlinedRect(0, 0, ww, hh, 1)
-                        end
-
-                        local nameLabel = vgui.Create("DLabel", templatePanel)
-                        nameLabel:SetText(template.name_shablon_valid or "Unnamed")
-                        nameLabel:SetFont("DermaDefaultBold")
-                        nameLabel:SetTextColor(Color(255, 255, 255))
-                        nameLabel:SetPos(15, 15)
-                        nameLabel:SizeToContents()
-
-                        local classLabel = vgui.Create("DLabel", templatePanel)
-                        classLabel:SetText("Class: " .. (template.class_ent or "N/A"))
-                        classLabel:SetFont("DermaDefault")
-                        classLabel:SetTextColor(Color(200, 200, 200))
-                        classLabel:SetPos(15, 35)
-                        classLabel:SizeToContents()
-
-                        local sideLabel = vgui.Create("DLabel", templatePanel)
-                        sideLabel:SetText("Side: " .. (template.installation_side or "N/A"))
-                        sideLabel:SetFont("DermaDefault")
-                        sideLabel:SetTextColor(Color(200, 200, 200))
-                        sideLabel:SetPos(15, 55)
-                        sideLabel:SizeToContents()
-
-                        local modelLabel = vgui.Create("DLabel", templatePanel)
-                        modelLabel:SetText("Model: " .. (template.validator_model_path or "N/A"))
-                        modelLabel:SetFont("DermaDefault")
-                        modelLabel:SetTextColor(Color(200, 200, 200))
-                        modelLabel:SetPos(15, 75)
-                        modelLabel:SizeToContents()
-
-                        local validatorCount = CountValidatorsInTemplate(template)
-
-                        local countLabel = vgui.Create("DLabel", templatePanel)
-                        countLabel:SetText("Validators: " .. validatorCount .. " / 6")
-                        countLabel:SetFont("DermaDefault")
-                        countLabel:SetTextColor(validatorCount > 0 and Color(100, 255, 100) or Color(255, 100, 100))
-                        countLabel:SetPos(15, 95)
-                        countLabel:SizeToContents()
-
-                        local buttonPanel = vgui.Create("DPanel", templatePanel)
-                        buttonPanel:SetSize(200, 80)
-                        buttonPanel:SetPos(templatePanel:GetWide() - 210, 30)
-                        buttonPanel.Paint = function() end
-
-                        local infoBtn = vgui.Create("DButton", buttonPanel)
-                        infoBtn:SetText("Info")
-                        infoBtn:SetFont("DermaDefault")
-                        infoBtn:SetSize(60, 35)
-                        infoBtn:SetPos(0, 0)
-                        infoBtn.Paint = function(s, ww, hh)
-                            surface.SetDrawColor(0, 100, 200, 180)
-                            surface.DrawRect(0, 0, ww, hh)
-                        end
-                        infoBtn.DoClick = function()
-                            local validatorDetails = ""
-                            for j = 1, 6 do
-                                if HasValidatorCoordinates(template, j) then
-                                    local pos_x = template["val"..j.."_pos_x"] or 0
-                                    local pos_y = template["val"..j.."_pos_y"] or 0
-                                    local pos_z = template["val"..j.."_pos_z"] or 0
-                                    validatorDetails = validatorDetails .. string.format("\nValidator %d: (%.1f, %.1f, %.1f)", j, pos_x, pos_y, pos_z)
-                                end
-                            end
-                            
-                            local infoText = string.format(
-                                "Template: %s\nClass: %s\nSide: %s\nModel: %s\nValidators: %d/6%s\n\n%s",
-                                template.name_shablon_valid or "N/A",
-                                template.class_ent or "N/A", 
-                                template.installation_side or "N/A",
-                                template.validator_model_path or "N/A",
-                                validatorCount,
-                                validatorDetails,
-                                template.class_ent == class and "✓ Compatible with this vehicle" or "✗ Not compatible with this vehicle"
-                            )
-                            
-                            Derma_Message(infoText, "Template Information", "OK")
-                        end
-
-                        local useBtn = vgui.Create("DButton", buttonPanel)
-                        useBtn:SetText("Apply")
-                        useBtn:SetFont("DermaDefault")
-                        useBtn:SetSize(120, 35)
-                        useBtn:SetPos(70, 0)
-                        useBtn:SetEnabled(validatorCount > 0 and template.class_ent == class)
-                        useBtn.Paint = function(s, ww, hh)
-                            if s:IsEnabled() then
-                                surface.SetDrawColor(0, 150, 50, 180)
-                            else
-                                surface.SetDrawColor(100, 100, 100, 100)
-                            end
-                            surface.DrawRect(0, 0, ww, hh)
-                        end
-                        useBtn.DoClick = function()
-                            if not useBtn:IsEnabled() then return end
-                            
-                            Derma_Query("Apply template '" .. (template.name_shablon_valid or "Unknown") .. "'?\nWill install " .. validatorCount .. " validators.", "Confirmation",
-                                "Yes", function()
-                                    net.Start("validator_tool_apply_template")
-                                    net.WriteEntity(ent)
-                                    net.WriteString(template.name_shablon_valid or "")
-                                    net.SendToServer()
-                                end,
-                                "No", function() end
-                            )
-                        end
-
-                        local warnings = {}
-                        if template.class_ent ~= class then
-                            table.insert(warnings, "✗ Incompatible vehicle")
-                        end
-                        if validatorCount == 0 then
-                            table.insert(warnings, "✗ No validators configured")
-                        end
-
-                        if #warnings > 0 then
-                            local warningText = table.concat(warnings, " | ")
-                            local warningLabel = vgui.Create("DLabel", templatePanel)
-                            warningLabel:SetText(warningText)
-                            warningLabel:SetFont("DermaDefault")
-                            warningLabel:SetTextColor(Color(255, 100, 100))
-                            warningLabel:SetPos(15, 115)
-                            warningLabel:SizeToContents()
-                        end
-                    end
-                end
-
-                timer.Remove("RefreshTemplates")
-                ActiveTimers["RefreshTemplates"] = true
-                timer.Create("RefreshTemplates", 0.5, 0, RefreshTemplatesList)
-                RefreshTemplatesList()
-
-            elseif activeTab == 3 then
-                local newTemplateLabel = vgui.Create("DLabel", contentPanel)
-                newTemplateLabel:SetText("Create New Template")
-                newTemplateLabel:SetFont("DermaDefaultBold")
-                newTemplateLabel:SetTextColor(Color(255, 255, 255))
-                newTemplateLabel:Dock(TOP)
-                newTemplateLabel:SetTall(40)
-                newTemplateLabel:DockMargin(10, 20, 10, 10)
-                newTemplateLabel:SetContentAlignment(5)
-
-                local infoLabel = vgui.Create("DLabel", contentPanel)
-                infoLabel:SetText("Feature in development")
-                infoLabel:SetFont("DermaDefault")
-                infoLabel:SetTextColor(Color(150, 150, 150))
-                infoLabel:Dock(TOP)
-                infoLabel:SetTall(30)
-                infoLabel:DockMargin(10, 0, 10, 10)
-                infoLabel:SetContentAlignment(5)
-
-            elseif activeTab == 4 then
-                local settingsLabel = vgui.Create("DLabel", contentPanel)
-                settingsLabel:SetText("Validator Settings")
-                settingsLabel:SetFont("DermaDefaultBold")
-                settingsLabel:SetTextColor(Color(255, 255, 255))
-                settingsLabel:Dock(TOP)
-                settingsLabel:SetTall(40)
-                settingsLabel:DockMargin(10, 20, 10, 10)
-                settingsLabel:SetContentAlignment(5)
-
-                local infoLabel = vgui.Create("DLabel", contentPanel)
-                infoLabel:SetText("Feature in development")
-                infoLabel:SetFont("DermaDefault")
-                infoLabel:SetTextColor(Color(150, 150, 150))
-                infoLabel:Dock(TOP)
-                infoLabel:SetTall(30)
-                infoLabel:DockMargin(10, 0, 10, 10)
-                infoLabel:SetContentAlignment(5)
-
-            elseif activeTab == 5 then
-                RequestVehicleInfo(class)
+                validatorEnt:SetLocalPos(newPos)
+                validatorEnt:SetLocalAngles(newAng)
                 
-                local infoLabel = vgui.Create("DLabel", contentPanel)
-                infoLabel:SetText("Vehicle Information")
-                infoLabel:SetFont("DermaDefaultBold")
-                infoLabel:SetTextColor(Color(255, 255, 255))
-                infoLabel:Dock(TOP)
-                infoLabel:SetTall(40)
-                infoLabel:DockMargin(10, 20, 10, 10)
-                infoLabel:SetContentAlignment(5)
-
-                local infoScroll = vgui.Create("DScrollPanel", contentPanel)
-                infoScroll:Dock(FILL)
-                infoScroll:DockMargin(20, 0, 20, 20)
-
-                local function RefreshVehicleInfo()
-                    if not IsValid(infoScroll) then return end
-                    
-                    infoScroll:Clear()
-                    
-                    local infoPanel = vgui.Create("DPanel", infoScroll)
-                    infoPanel:Dock(TOP)
-                    infoPanel:SetTall(300)
-                    infoPanel:DockMargin(0, 0, 0, 10)
-                    infoPanel.Paint = function(s, ww, hh)
-                        surface.SetDrawColor(40, 40, 40, 220)
-                        surface.DrawRect(0, 0, ww, hh)
-                        surface.SetDrawColor(0, 120, 255, 60)
-                        surface.DrawOutlinedRect(0, 0, ww, hh, 1)
-                    end
-
-                    local yPos = 20
-                    local function AddInfoLine(text, value, color)
-                        color = color or Color(255, 255, 255)
-                        local label = vgui.Create("DLabel", infoPanel)
-                        label:SetText(text .. ": " .. (value or "N/A"))
-                        label:SetFont("DermaDefault")
-                        label:SetTextColor(color)
-                        label:SetPos(20, yPos)
-                        label:SizeToContents()
-                        yPos = yPos + 25
-                    end
-
-                    AddInfoLine("Vehicle Class", CurrentVehicleInfo.vehicle_class)
-                    AddInfoLine("Vehicle Name", CurrentVehicleInfo.vehicle_name)
-                    AddInfoLine("Added By", CurrentVehicleInfo.added_by_steamid or "Unknown")
-                    AddInfoLine("Date Added", CurrentVehicleInfo.added_date or "Unknown")
-                    AddInfoLine("Has Trailer", CurrentVehicleInfo.has_trailer and "Yes" or "No")
-                    
-                    if CurrentVehicleInfo.has_trailer then
-                        AddInfoLine("Trailer Class", CurrentVehicleInfo.trailer_class)
-                    end
-                end
-
-                timer.Remove("RefreshVehicleInfo")
-                ActiveTimers["RefreshVehicleInfo"] = true
-                timer.Create("RefreshVehicleInfo", 0.5, 0, RefreshVehicleInfo)
-                RefreshVehicleInfo()
+                validatorEnt.ValidatorData.position = newPos
+                validatorEnt.ValidatorData.angles = newAng
+                validatorEnt.ValidatorData.target = newTarget
+            else
+                SpawnValidatorOnVehicle(mainVehicle, validatorData)
             end
+            
+            ply:ChatPrint("[SVAS] Валидатор #" .. num .. " обновлен!")
+        else
+            ply:ChatPrint("[SVAS] Валидатор #" .. num .. " не найден!")
         end
-
-        for i, tabData in ipairs(tabs) do
-            local tabName, isActive = tabData[1], tabData[2]
-            local btn = vgui.Create("DButton", tabPanel)
-            btn:SetText(tabName)
-            btn:SetFont("DermaDefault")
-            btn:SetTextColor(isActive and Color(255, 255, 255) or Color(150, 150, 150))
-            btn:Dock(LEFT)
-            btn:SetWide(tabWidths[i])
-            btn:DockMargin(2, 2, 2, 2)
-            btn.Paint = function(s, ww, hh)
-                if activeTab == i then
-                    surface.SetDrawColor(0, 120, 255, 200)
-                    surface.DrawRect(0, 0, ww, hh)
-                else
-                    surface.SetDrawColor(50, 50, 50, 150)
-                    surface.DrawRect(0, 0, ww, hh)
-                end
-            end
-            btn.DoClick = function()
-                activeTab = i
-                for j, tabBtn in ipairs(tabButtons) do
-                    tabBtn:SetTextColor(j == i and Color(255, 255, 255) or Color(150, 150, 150))
-                end
-                UpdateContent()
-            end
-            tabButtons[i] = btn
-        end
-
-        UpdateContent()
-
-        local bottomPanel = vgui.Create("DPanel", frame)
-        bottomPanel:Dock(BOTTOM)
-        bottomPanel:SetTall(50)
-        bottomPanel.Paint = function(s, ww, hh)
-            surface.SetDrawColor(20, 20, 20, 220)
-            surface.DrawRect(0, 0, ww, hh)
-        end
-
-        local closeBtn = vgui.Create("DButton", bottomPanel)
-        closeBtn:SetText("CLOSE")
-        closeBtn:SetFont("DermaDefault")
-        closeBtn:SetTextColor(Color(255, 255, 255))
-        closeBtn:SetWide(150)
-        closeBtn:Dock(RIGHT)
-        closeBtn:DockMargin(0, 10, 10, 10)
-        closeBtn.Paint = function(s, ww, hh)
-            surface.SetDrawColor(200, 40, 40, 180)
-            surface.DrawRect(0, 0, ww, hh)
-        end
-        closeBtn.DoClick = function()
-            StopAllTimers()
-            frame:Close()
-        end
-    end
-
-    net.Receive("validator_tool_open_gui", function()
-        local ent = net.ReadEntity()
-        local class = net.ReadString()
-        local vehicle_name = net.ReadString()
-        local installed_count = net.ReadInt(16)
-        local max_count = net.ReadInt(16)
-        local validators = net.ReadTable() or {}
-        if not IsValid(ent) then return end
-        ent._Validators = validators
-        OpenValidatorMenu(class, vehicle_name, ent, installed_count, max_count)
     end)
-end
 
+    function TOOL:LeftClick(trace)
+        local ply = self:GetOwner()
+        local ent = trace.Entity
 
--- Hardened Validator System bridge (kept here so it loads with the stool).
-if SERVER then
-    util.AddNetworkString("validator_tool_edit")
-    util.AddNetworkString("validator_tool_permission")
+        if not IsValid(ent) then
+            return false
+        end
 
-    local function SendValidatorMenu(ply, ent)
-        if not IsValid(ply) or not IsValid(ent) then return end
-        local vehicle = sql.QueryRow("SELECT vehicle_name FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(ent:GetClass()))
-        local validators = ValidatorSystem and ValidatorSystem.GetValidators(ent) or ent._Validators or {}
-        net.Start("validator_tool_open_gui")
+        local mainVehicle = GetMainVehicle(ent)
+        
+        if not IsValid(mainVehicle) then
+            ply:ChatPrint("[SVAS] Не удалось определить основную машину.")
+            return false
+        end
+
+        local mainClass = mainVehicle:GetClass()
+
+        local query =
+            "SELECT * FROM " .. TABLE_SERVER ..
+            " WHERE class = " .. sql.SQLStr(mainClass) ..
+            " OR trailer_class = " .. sql.SQLStr(mainClass)
+
+        local rows = sql.Query(query)
+
+        if not rows or not rows[1] then
+            ply:ChatPrint("[SVAS] Этот транспорт не разрешен.")
+            return true
+        end
+
+        local row = rows[1]
+
+        if not mainVehicle.Validators then
+            mainVehicle.Validators = {}
+        end
+
+        local trailer = FindTrailer(mainVehicle)
+        if IsValid(trailer) then
+            mainVehicle.SVASTrailer = trailer
+            trailer.SVASMainVehicle = mainVehicle
+        else
+            mainVehicle.SVASTrailer = nil
+        end
+
+        local validators = mainVehicle.Validators
+
+        net.Start("validator_open_menu")
             net.WriteEntity(ent)
-            net.WriteString(ent:GetClass())
-            net.WriteString(vehicle and vehicle.vehicle_name or "")
-            net.WriteInt(#validators, 16)
-            net.WriteInt(6, 16)
+            net.WriteString(row.class or mainClass)
+            net.WriteString(row.name or mainClass)
+            net.WriteString(row.trailer_class or "")
+            net.WriteEntity(mainVehicle.SVASTrailer or NULL)
+            net.WriteEntity(mainVehicle)
             net.WriteTable(validators)
         net.Send(ply)
+
+        return true
     end
 
-    net.Receive("validator_tool_request_gui", function(_, ply)
-        local ent = net.ReadEntity()
-        if not IsValid(ent) or not IsValid(ply) then return end
-        if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return end
-        if not sql.QueryRow("SELECT vehicle_class FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(ent:GetClass())) then
-            ply:ChatPrint("[Validator] Vehicle not allowed.")
-            return
-        end
-        if ValidatorSystem then ValidatorSystem.LoadVehicle(ent) end
-        SendValidatorMenu(ply, ent)
-    end)
-
-    net.Receive("validator_tool_install", function(_, ply)
-        local ent = net.ReadEntity()
-        local name = net.ReadString()
-        local model = net.ReadString()
-        local localPos = net.ReadVector()
-        local localAng = net.ReadAngle()
-        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        local ok, result = ValidatorSystem.AddValidator(ply, ent, {
-            name = name, model = model, pos = localPos, ang = localAng
-        })
-        if not ok then ply:ChatPrint("[Validator] " .. tostring(result)) return end
-        ply:ChatPrint("[Validator] Validator installed.")
-        SendValidatorMenu(ply, ent)
-    end)
-
-    net.Receive("validator_tool_remove", function(_, ply)
-        local ent = net.ReadEntity()
-        local index = net.ReadInt(16)
-        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        local entry = (ent._Validators or {})[index]
-        if not entry then ply:ChatPrint("[Validator] Validator not found.") return end
-        local ok, err = ValidatorSystem.RemoveValidator(ply, ent, entry.id)
-        if not ok then ply:ChatPrint("[Validator] " .. tostring(err)) return end
-        ply:ChatPrint("[Validator] Validator removed.")
-        SendValidatorMenu(ply, ent)
-    end)
-
-    net.Receive("validator_tool_edit", function(_, ply)
-        local ent = net.ReadEntity()
-        local id = net.ReadString()
-        local name = net.ReadString()
-        local model = net.ReadString()
-        local pos = net.ReadVector()
-        local ang = net.ReadAngle()
-        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        local ok, err = ValidatorSystem.UpdateValidator(ply, ent, id, {
-            name = name, model = model, pos = pos, ang = ang
-        })
-        if not ok then ply:ChatPrint("[Validator] " .. tostring(err)) return end
-        ply:ChatPrint("[Validator] Validator updated.")
-        SendValidatorMenu(ply, ent)
-    end)
-
-    net.Receive("validator_tool_permission", function(_, ply)
-        local ent = net.ReadEntity()
-        local id = net.ReadString()
-        local targetSteamID = net.ReadString()
-        local right = net.ReadString()
-        local enabled = net.ReadBool()
-        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        local ok = ValidatorSystem.SetPermission(ply, ent, id, targetSteamID, right, enabled)
-        ply:ChatPrint(ok and "[Validator] Permission updated." or "[Validator] Permission change denied.")
-        SendValidatorMenu(ply, ent)
-    end)
-
-    net.Receive("validator_tool_apply_template", function(_, ply)
-        local ent = net.ReadEntity()
-        local templateName = net.ReadString()
-        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return end
-        local template = sql.QueryRow("SELECT * FROM ulx_shablon_valid_sv WHERE name_shablon_valid = " .. sql.SQLStr(templateName))
-        if not template or template.class_ent ~= ent:GetClass() then
-            ply:ChatPrint("[Validator] Template not found or incompatible.")
-            return
-        end
-        local existing = ValidatorSystem.GetValidators(ent)
-        if #existing >= 6 then ply:ChatPrint("[Validator] Maximum validators reached.") return end
-        local pending = {}
-        for i = 1, 6 do
-            local x, y, z = tonumber(template["val" .. i .. "_pos_x"]), tonumber(template["val" .. i .. "_pos_y"]), tonumber(template["val" .. i .. "_pos_z"])
-            if x and y and z then
-                pending[#pending + 1] = {
-                    name = template.name_shablon_valid .. " Val" .. i,
-                    model = template.validator_model_path or "models/props_lab/reciever01b.mdl",
-                    pos = Vector(x, y, z),
-                    ang = Angle(tonumber(template["val" .. i .. "_ang_p"]) or 0, tonumber(template["val" .. i .. "_ang_y"]) or 0, tonumber(template["val" .. i .. "_ang_r"]) or 0)
-                }
-            end
-        end
-        if #pending == 0 or #existing + #pending > 6 then
-            ply:ChatPrint("[Validator] Template is empty or exceeds the remaining slots.")
-            return
-        end
-        for _, entry in ipairs(pending) do
-            local ok, err = ValidatorSystem.AddValidator(ply, ent, entry)
-            if not ok then ply:ChatPrint("[Validator] Template stopped: " .. tostring(err)) break end
-        end
-        SendValidatorMenu(ply, ent)
-    end)
 end

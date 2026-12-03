@@ -1,0 +1,21 @@
+"vertexlitgeneric"
+{
+	"$basetexture" "gemc/bm20/BM20_Validator_Loading"
+	$bumpmap "gemc/bm20/VR_BM20_TR_NL"
+	$surfaceprop Metal
+	$ssbump 1
+
+	$envmap "env_cubemap"
+	$normalmapalphaenvmapmask 1
+	$envmaptint "[0.23 0.23 0.23]"
+	$envmapsaturation 0.14
+"Proxies"
+{
+        "AnimatedTexture"
+        {
+          "animatedTextureVar" "$basetexture"
+          "animatedTextureFrameNumVar" "$frame"
+          "animatedTextureFrameRate" "1"
+        }
+} 
+}

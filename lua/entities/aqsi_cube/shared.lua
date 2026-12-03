@@ -1,10 +1,21 @@
--- Legacy entity compatibility definition.
--- These classes are retained so existing maps/saves do not fail registration.
+ENT.Base = "base_gmodentity"
 
 ENT.Type = "anim"
-ENT.Base = "base_anim"
-ENT.PrintName = "Validator Device"
-ENT.Category = "Bus Validator System"
-ENT.Spawnable = false
-ENT.AdminOnly = true
-ENT.RenderGroup = RENDERGROUP_BOTH
+
+ENT.Category = "3DEMC_ENT"
+
+ENT.Spawnable = true
+
+ENT.AdminSpawnable = true
+
+ENT.ClassName = "aqsi_cube"
+
+ENT.PrintName = "aqsi_cube"
+
+ENT.Author = "FURA"
+
+ENT.Contact = "Discord: fyurl4, Furushka: FurichF"
+
+ENT.Purpose = "Создание блинчиков."
+
+ENT.Instructions = "Подойти к модели, нажать 'E'. "

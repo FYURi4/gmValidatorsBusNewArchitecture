@@ -1,0 +1,7 @@
+VertexLitGeneric
+{
+	"$basetexture" "gemc/aqsi_cube/validator_loading"
+	"$halflambert" "1" 
+}
+
+
