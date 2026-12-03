@@ -5,8 +5,15 @@ util.AddNetworkString("BusValidator_UpdateOwner")
 
 function ENT:Initialize()
     self:SetModel('models/gemc/aqsi_cube/aqsi_cube.mdl')
+    self:PhysicsInit(SOLID_VPHYSICS)
+    self:SetMoveType(MOVETYPE_VPHYSICS)
     self:SetSolid(SOLID_VPHYSICS)
     self:SetUseType(SIMPLE_USE)
+
+    local phys = self:GetPhysicsObject()
+    if IsValid(phys) then
+        phys:EnableMotion(false)
+    end
         self.textureGroup1 = "gemc/aqsi_cube/validator_agree"
     self.textureGroup2 = "gemc/aqsi_cube/validator_denait"
     self.sound1 = "gemc/aqsi_cube/agree.mp3"
