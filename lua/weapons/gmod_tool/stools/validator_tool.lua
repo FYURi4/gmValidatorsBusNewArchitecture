@@ -750,7 +750,7 @@ if SERVER then
 
     local function GenerateValidatorID()
         VALIDATOR_ID_COUNTER = VALIDATOR_ID_COUNTER + 1
-        return VALIDATOR_ID_COUNTER
+        return util.CRC(game.GetMap() .. ":" .. tostring(os.time()) .. ":" .. tostring(SysTime()) .. ":" .. tostring(VALIDATOR_ID_COUNTER) .. ":" .. tostring(math.random()))
     end
 
     local STORAGE_TABLE = "svas_legacy_validator_placements"
@@ -1096,6 +1096,13 @@ if SERVER then
         local key = GetVehicleStorageKey(vehicle)
         if not key then return false end
 
+        local allowed = sql.Query(
+            "SELECT class FROM " .. TABLE_SERVER ..
+            " WHERE class = " .. sql.SQLStr(vehicle:GetClass()) ..
+            " OR trailer_class = " .. sql.SQLStr(vehicle:GetClass()) .. " LIMIT 1"
+        )
+        if not allowed or not allowed[1] then return false end
+
         local row = sql.QueryRow(
             "SELECT payload FROM " .. STORAGE_TABLE .. " WHERE vehicle_key = " .. sql.SQLStr(key)
         )
@@ -1345,14 +1352,24 @@ if SERVER then
             newPos.y = math.Clamp(newPos.y, bounds.minY, bounds.maxY)
             newPos.z = math.Clamp(newPos.z, bounds.minZ, bounds.maxZ)
             
+            local previousPosition = validatorData.position
+            local previousAngles = validatorData.angles
+            local previousTarget = validatorData.target
+
             validatorData.position = newPos
             validatorData.angles = newAng
-            
-            local targetChanged = (validatorData.target ~= newTarget)
             validatorData.target = newTarget
-            
-            SaveValidatorData(mainVehicle, mainVehicle.Validators)
-            
+
+            if not SaveValidatorData(mainVehicle, mainVehicle.Validators) then
+                validatorData.position = previousPosition
+                validatorData.angles = previousAngles
+                validatorData.target = previousTarget
+                ply:ChatPrint("[SVAS] Не удалось сохранить изменения. Транспорт должен быть создан на карте.")
+                return
+            end
+
+            local targetChanged = (previousTarget ~= newTarget)
+
             local validatorEnt = nil
             if validatorData.validatorID then
                 validatorEnt = FindValidatorByID(mainVehicle, validatorData.validatorID)
