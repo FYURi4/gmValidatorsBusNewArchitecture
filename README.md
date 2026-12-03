@@ -20,7 +20,7 @@
 - Validator models are created as child props of the configured vehicle and use vehicle-local position and angles.
 - The tool provides a model preview and numeric position/rotation editing.
 - Each validator records its creator. By default, only that creator can edit or delete it.
-- The creator can independently grant or revoke edit and delete permissions by SteamID. Server-side checks remain authoritative; SuperAdmins retain administrative access.
+- The creator can independently grant or revoke edit and delete permissions by SteamID. Server-side checks remain authoritative; only the creator can delegate or revoke these rights.
 - Placement data and permissions are stored in SQLite. Map-created vehicles are restored by map name and `MapCreationID`.
 - For Trolleybus System vehicles, the integration checks `vehicle:GetSystem("AccumulatorBattery"):IsActive()`; validator models are hidden while the accumulator is inactive and shown when it is active.
 - Vehicle classes still need to be registered with `ulx addvalidatorvehicle`.
