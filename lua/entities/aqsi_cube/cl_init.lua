@@ -76,7 +76,7 @@ function ENT:Draw()
             local parent = self:GetParent()
             draw.SimpleText("#"..self:EntIndex().." | Автобус № ".. routeName .." |  " .. self:GetCurrentTime(), "ValidatorTimeFont", -40, 0, Color(255, 255, 255, 59), TEXT_ALIGN_RIGHT, TEXT_ALIGN_RIGHT)
             
-            if self:GetMaterial() == "gemc/aqsi_cube/Validator_Agree" then
+            if self:GetMaterial() == "gemc/aqsi_cube/validator_agree" then
                 draw.SimpleText("Карта: №" ..self:GetNWInt("player_id"), "ValidatorTimeFont", -405, 30, Color(255, 255, 255, 59),  TEXT_ALIGN_LEFT,  TEXT_ALIGN_LEFT)
             end
         cam.End3D2D()
