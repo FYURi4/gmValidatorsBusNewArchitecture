@@ -803,9 +803,9 @@ if SERVER then
         local result = sql.Query(query)
         
         if result and result[1] and result[1].value_valid then
-            return tonumber(result[1].value_valid) or 5
+            return math.Clamp(math.floor(tonumber(result[1].value_valid) or 5), 0, 6)
         end
-        
+
         return 5
     end
 
