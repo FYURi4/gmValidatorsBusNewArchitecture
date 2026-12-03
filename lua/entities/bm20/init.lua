@@ -8,16 +8,15 @@ function ENT:Initialize()
     self:SetModel('models/gemc/bm20/bm20.mdl')
     self:SetSolid(SOLID_VPHYSICS)
     self:SetUseType(SIMPLE_USE)
-    self:EntIndex()
-    
+        
     -- Текстуры
-    self.textureSuccess = "gemc/bm20/BM20_Validator_Agree"
-    self.textureDenied = "gemc/bm20/BM20_Validator_Denait"
-    self.textureExpectation = "gemc/bm20/BM20_Validator_Wait"
+    self.textureSuccess = "gemc/bm20/bm20_validator_agree"
+    self.textureDenied = "gemc/bm20/bm20_validator_denait"
+    self.textureExpectation = "gemc/bm20/bm20_validator_wait"
     
     -- Звуки
-    self.soundSuccess = "gemc/aqsi_cube/Agree.mp3"
-    self.soundDenied = "gemc/aqsi_cube/Denait.mp3"
+    self.soundSuccess = "gemc/aqsi_cube/agree.mp3"
+    self.soundDenied = "gemc/aqsi_cube/denait.mp3"
     
     self.originalMaterial = self:GetMaterial() or ""
     self.isProcessing = false
@@ -76,6 +75,7 @@ function ENT:Use(activator, caller)
         -- Сброс валидатора через 6 секунд
         timer.Create("ValidatorReset_"..self:EntIndex(), 6, 1, function()
             if IsValid(self) then
+                self:SetSkin(2)
                 self:SetMaterial(self.textureExpectation)
                 self.isProcessing = false
                 self.showTime = false
