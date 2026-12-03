@@ -162,7 +162,8 @@ function VS.LoadVehicle(ent)
     local key = VehicleKey(ent)
     if not key then return false end
     local row = sql.QueryRow("SELECT payload FROM " .. VS.StorageTable .. " WHERE vehicle_key = " .. sql.SQLStr(key))
-    ent._Validators = row and Deserialize(row.payload) or {}
+    if not row then return false end
+    ent._Validators = Deserialize(row.payload)
     RefreshVisuals(ent)
     return true
 end
@@ -279,7 +280,7 @@ end
 hook.Add("InitPostEntity", "ValidatorSystem_LoadMapVehicles", function()
     timer.Simple(0, function()
         for _, ent in ipairs(ents.GetAll()) do
-            if IsValid(ent) and IsAllowedVehicle(ent) then VS.LoadVehicle(ent) end
+            if IsValid(ent) then VS.LoadVehicle(ent) end
         end
     end)
 end)
