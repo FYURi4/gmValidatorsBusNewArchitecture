@@ -180,7 +180,6 @@ end
 
 local function HasRight(ply, entry, right)
     if not IsValid(ply) or not entry then return false end
-    if ply:IsSuperAdmin() then return true end
     local steamID = ply:SteamID()
     if entry.owner == steamID then return true end
     local grant = entry.permissions and entry.permissions[steamID]
@@ -260,7 +259,7 @@ function VS.SetPermission(ply, ent, id, targetSteamID, right, enabled)
     if not string.match(targetSteamID, "^STEAM_%d:%d:%d+$") then return false end
     for _, entry in ipairs(ent._Validators or {}) do
         if entry.id == id then
-            if entry.owner ~= ply:SteamID() and not ply:IsSuperAdmin() then return false end
+            if entry.owner ~= ply:SteamID() then return false end
             local previousPermissions = table.Copy(entry.permissions or {})
             entry.permissions = entry.permissions or {}
             entry.permissions[targetSteamID] = entry.permissions[targetSteamID] or {}
