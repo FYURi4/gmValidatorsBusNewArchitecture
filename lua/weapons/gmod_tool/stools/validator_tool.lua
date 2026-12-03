@@ -753,8 +753,49 @@ if SERVER then
         return VALIDATOR_ID_COUNTER
     end
 
+    local STORAGE_TABLE = "svas_legacy_validator_placements"
+
+    sql.Query("CREATE TABLE IF NOT EXISTS " .. STORAGE_TABLE .. " (vehicle_key TEXT PRIMARY KEY, vehicle_class TEXT NOT NULL, map_name TEXT NOT NULL, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+
+    local function GetVehicleStorageKey(ent)
+        if not IsValid(ent) then return nil end
+        local mapID = ent:MapCreationID()
+        if not isnumber(mapID) or mapID < 0 then return nil end
+        return game.GetMap() .. ":" .. tostring(mapID)
+    end
+
     local function SaveValidatorData(ent, data)
-        ent:SetNW2String("SVAS_Validators", util.TableToJSON(data))
+        local key = GetVehicleStorageKey(ent)
+        if not key then return false end
+
+        local serialized = {}
+        for _, item in ipairs(data or {}) do
+            if istable(item) and isvector(item.position) and isangle(item.angles) then
+                serialized[#serialized + 1] = {
+                    model = item.model,
+                    position = {item.position.x, item.position.y, item.position.z},
+                    angles = {item.angles.p, item.angles.y, item.angles.r},
+                    target = item.target or "vehicle",
+                    immedenabled = item.immedenabled == true,
+                    validatorID = item.validatorID
+                }
+            end
+        end
+
+        local payload = util.TableToJSON(serialized, false) or "[]"
+        local query = "REPLACE INTO " .. STORAGE_TABLE ..
+            " (vehicle_key, vehicle_class, map_name, payload, updated_at) VALUES (" ..
+            sql.SQLStr(key) .. ", " .. sql.SQLStr(ent:GetClass()) .. ", " ..
+            sql.SQLStr(game.GetMap()) .. ", " .. sql.SQLStr(payload) .. ", " .. os.time() .. ")"
+        sql.Query(query)
+        local err = sql.LastError()
+        if err and err ~= "" then
+            ErrorNoHalt("[SVAS] Failed to save validator placements: " .. tostring(err) .. "\n")
+            return false
+        end
+
+        ent:SetNW2String("SVAS_Validators", payload)
+        return true
     end
 
     local function GetMaxValidators(vehicleClass)
@@ -913,6 +954,12 @@ if SERVER then
     local function CanManageValidators(ply, vehicle)
         if not IsValid(ply) or not ply:IsPlayer() or not ply:IsSuperAdmin() then return false end
         if not IsValid(vehicle) then return false end
+        local allowed = sql.Query(
+            "SELECT class FROM " .. TABLE_SERVER ..
+            " WHERE class = " .. sql.SQLStr(vehicle:GetClass()) ..
+            " OR trailer_class = " .. sql.SQLStr(vehicle:GetClass()) .. " LIMIT 1"
+        )
+        if not allowed or not allowed[1] then return false end
         return ply:GetPos():DistToSqr(vehicle:GetPos()) <= 256 * 256
     end
 
@@ -1045,6 +1092,53 @@ if SERVER then
         return validatorEnt
     end
 
+    local function LoadValidatorData(vehicle)
+        local key = GetVehicleStorageKey(vehicle)
+        if not key then return false end
+
+        local row = sql.QueryRow(
+            "SELECT payload FROM " .. STORAGE_TABLE .. " WHERE vehicle_key = " .. sql.SQLStr(key)
+        )
+        if not row or not isstring(row.payload) then return false end
+
+        local decoded = util.JSONToTable(row.payload)
+        if not istable(decoded) then return false end
+
+        vehicle.Validators = {}
+        for _, item in ipairs(decoded) do
+            if istable(item) and (item.model == "aqsi_cube" or item.model == "bm20") then
+                local pos = item.position
+                local ang = item.angles
+                if istable(pos) and istable(ang) then
+                    local entry = {
+                        model = item.model,
+                        position = Vector(tonumber(pos[1]) or 0, tonumber(pos[2]) or 0, tonumber(pos[3]) or 0),
+                        angles = Angle(tonumber(ang[1]) or 0, tonumber(ang[2]) or 0, tonumber(ang[3]) or 0),
+                        target = item.target == "trailer" and "trailer" or "vehicle",
+                        immedenabled = item.immedenabled == true,
+                        validatorID = item.validatorID or GenerateValidatorID()
+                    }
+                    vehicle.Validators[#vehicle.Validators + 1] = entry
+                end
+            end
+        end
+
+        for _, entry in ipairs(vehicle.Validators) do
+            SpawnValidatorOnVehicle(vehicle, entry)
+        end
+        return true
+    end
+
+    hook.Add("InitPostEntity", "SVAS_RestoreValidatorPlacements", function()
+        timer.Simple(0, function()
+            for _, vehicle in ipairs(ents.GetAll()) do
+                if IsValid(vehicle) and GetVehicleStorageKey(vehicle) then
+                    LoadValidatorData(vehicle)
+                end
+            end
+        end)
+    end)
+
     local function RemoveValidatorByID(mainVehicle, validatorId)
         local validatorEnt = FindValidatorByID(mainVehicle, validatorId)
         if IsValid(validatorEnt) then
@@ -1078,10 +1172,13 @@ if SERVER then
                         ["validatorID"] = GenerateValidatorID()
                     }
                     table.insert(mainVehicle.Validators, base)
-                    SaveValidatorData(mainVehicle, mainVehicle.Validators)
-                    
+                    if not SaveValidatorData(mainVehicle, mainVehicle.Validators) then
+                        table.remove(mainVehicle.Validators)
+                        return false
+                    end
+
                     SpawnValidatorOnVehicle(mainVehicle, base)
-                    
+
                     return true
                 else
                     return false
@@ -1099,8 +1196,12 @@ if SERVER then
                     end
                     
                     table.remove(mainVehicle.Validators, num)
-                    SaveValidatorData(mainVehicle, mainVehicle.Validators)
-                    
+                    if not SaveValidatorData(mainVehicle, mainVehicle.Validators) then
+                        table.insert(mainVehicle.Validators, num, validatorData)
+                        SpawnValidatorOnVehicle(mainVehicle, validatorData)
+                        return false
+                    end
+
                     return true
                 end
             end
