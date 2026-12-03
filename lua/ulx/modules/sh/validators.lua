@@ -32,7 +32,7 @@ function ulx.addvalidatorvehicle(calling_ply, vehicleClass, vehicleName)
     -- Проверяем, существует ли уже такой транспорт
     local checkQuery = sql.Query("SELECT * FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(vehicleClass) .. " OR vehicle_name = " .. sql.SQLStr(vehicleName))
     
-    if checkQuery then
+    if checkQuery and #checkQuery > 0 then
         ULib.tsayError(calling_ply, "Транспорт с таким классом или названием уже существует!", true)
         return
     end
