@@ -74,11 +74,11 @@ function ENT:Draw()
         cam.Start3D2D(pos, ang, 0.0033)
             local routeName = self:GetRouteInfo() 
             local parent = self:GetParent()
-            if self:GetMaterial() == "gemc/bm20/BM20_Validator_Agree" or self:GetMaterial() == "gemc/bm20/BM20_Validator_Denait" or self:GetMaterial() == "gemc/bm20/BM20_Validator_Wait" then
+            if self:GetMaterial() == "gemc/bm20/bm20_validator_agree" or self:GetMaterial() == "gemc/bm20/bm20_validator_denait" or self:GetMaterial() == "gemc/bm20/bm20_validator_wait" then
                 draw.SimpleText("#"..self:EntIndex().." | Автобус № ".. routeName .." |  " .. self:GetCurrentTime(), "ValidatorTimeFont", -40, 0, Color(255, 255, 255, 79), TEXT_ALIGN_RIGHT, TEXT_ALIGN_RIGHT)
             end
 
-            if self:GetMaterial() == "gemc/bm20/BM20_Validator_Agree" then
+            if self:GetMaterial() == "gemc/bm20/bm20_validator_agree" then
                 draw.SimpleText("Карта: №" ..self:GetNWInt("player_id"), "ValidatorTimeFont", -750, 70, Color(255, 255, 255, 79),  TEXT_ALIGN_LEFT,  TEXT_ALIGN_LEFT)
             end
         cam.End3D2D()
