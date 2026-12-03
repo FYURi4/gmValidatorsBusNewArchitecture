@@ -6,8 +6,15 @@ util.AddNetworkString("BusValidator_UpdateOwner")
 
 function ENT:Initialize()
     self:SetModel('models/gemc/bm20/bm20.mdl')
+    self:PhysicsInit(SOLID_VPHYSICS)
+    self:SetMoveType(MOVETYPE_VPHYSICS)
     self:SetSolid(SOLID_VPHYSICS)
     self:SetUseType(SIMPLE_USE)
+
+    local phys = self:GetPhysicsObject()
+    if IsValid(phys) then
+        phys:EnableMotion(false)
+    end
         
     -- Текстуры
     self.textureSuccess = "gemc/bm20/bm20_validator_agree"
