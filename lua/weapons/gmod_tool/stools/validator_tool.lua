@@ -965,3 +965,143 @@ if CLIENT then
         OpenValidatorMenu(class, vehicle_name, ent, installed_count, max_count)
     end)
 end
+
+
+-- Hardened Validator System bridge (kept here so it loads with the stool).
+if SERVER then
+    util.AddNetworkString("validator_tool_edit")
+    util.AddNetworkString("validator_tool_permission")
+
+    local function SendValidatorMenu(ply, ent)
+        if not IsValid(ply) or not IsValid(ent) then return end
+        local vehicle = sql.QueryRow("SELECT vehicle_name FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(ent:GetClass()))
+        local validators = ValidatorSystem and ValidatorSystem.GetValidators(ent) or ent._Validators or {}
+        net.Start("validator_tool_open_gui")
+            net.WriteEntity(ent)
+            net.WriteString(ent:GetClass())
+            net.WriteString(vehicle and vehicle.vehicle_name or "")
+            net.WriteInt(#validators, 16)
+            net.WriteInt(6, 16)
+            net.WriteTable(validators)
+        net.Send(ply)
+    end
+
+    net.Receive("validator_tool_request_gui", function(_, ply)
+        local ent = net.ReadEntity()
+        if not IsValid(ent) or not IsValid(ply) then return end
+        if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return end
+        if not sql.QueryRow("SELECT vehicle_class FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(ent:GetClass())) then
+            ply:ChatPrint("[Validator] Vehicle not allowed.")
+            return
+        end
+        if ValidatorSystem then ValidatorSystem.LoadVehicle(ent) end
+        SendValidatorMenu(ply, ent)
+    end)
+
+    net.Receive("validator_tool_install", function(_, ply)
+        local ent = net.ReadEntity()
+        local name = net.ReadString()
+        local model = net.ReadString()
+        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
+        local trace = ply:GetEyeTrace()
+        if trace.Entity ~= ent then
+            ply:ChatPrint("[Validator] Aim at the target vehicle to place a validator.")
+            return
+        end
+        local localPos = ent:WorldToLocal(trace.HitPos)
+        local localAng = ent:WorldToLocalAngles(trace.HitNormal:Angle())
+        local ok, result = ValidatorSystem.AddValidator(ply, ent, {
+            name = name, model = model, pos = localPos, ang = localAng
+        })
+        if not ok then ply:ChatPrint("[Validator] " .. tostring(result)) return end
+        ply:ChatPrint("[Validator] Validator installed.")
+        SendValidatorMenu(ply, ent)
+    end)
+
+    net.Receive("validator_tool_remove", function(_, ply)
+        local ent = net.ReadEntity()
+        local index = net.ReadInt(16)
+        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
+        local entry = (ent._Validators or {})[index]
+        if not entry then ply:ChatPrint("[Validator] Validator not found.") return end
+        local ok, err = ValidatorSystem.RemoveValidator(ply, ent, entry.id)
+        if not ok then ply:ChatPrint("[Validator] " .. tostring(err)) return end
+        ply:ChatPrint("[Validator] Validator removed.")
+        SendValidatorMenu(ply, ent)
+    end)
+
+    net.Receive("validator_tool_edit", function(_, ply)
+        local ent = net.ReadEntity()
+        local id = net.ReadString()
+        local name = net.ReadString()
+        local model = net.ReadString()
+        local pos = net.ReadVector()
+        local ang = net.ReadAngle()
+        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
+        local ok, err = ValidatorSystem.UpdateValidator(ply, ent, id, {
+            name = name, model = model, pos = pos, ang = ang
+        })
+        if not ok then ply:ChatPrint("[Validator] " .. tostring(err)) return end
+        ply:ChatPrint("[Validator] Validator updated.")
+        SendValidatorMenu(ply, ent)
+    end)
+
+    net.Receive("validator_tool_permission", function(_, ply)
+        local ent = net.ReadEntity()
+        local id = net.ReadString()
+        local targetSteamID = net.ReadString()
+        local right = net.ReadString()
+        local enabled = net.ReadBool()
+        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
+        local ok = ValidatorSystem.SetPermission(ply, ent, id, targetSteamID, right, enabled)
+        ply:ChatPrint(ok and "[Validator] Permission updated." or "[Validator] Permission change denied.")
+        SendValidatorMenu(ply, ent)
+    end)
+
+    net.Receive("validator_tool_apply_template", function(_, ply)
+        local ent = net.ReadEntity()
+        local templateName = net.ReadString()
+        if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
+        if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return end
+        local template = sql.QueryRow("SELECT * FROM ulx_shablon_valid_sv WHERE name_shablon_valid = " .. sql.SQLStr(templateName))
+        if not template or template.class_ent ~= ent:GetClass() then
+            ply:ChatPrint("[Validator] Template not found or incompatible.")
+            return
+        end
+        local existing = ValidatorSystem.GetValidators(ent)
+        if #existing >= 6 then ply:ChatPrint("[Validator] Maximum validators reached.") return end
+        local pending = {}
+        for i = 1, 6 do
+            local x, y, z = tonumber(template["val" .. i .. "_pos_x"]), tonumber(template["val" .. i .. "_pos_y"]), tonumber(template["val" .. i .. "_pos_z"])
+            if x and y and z then
+                pending[#pending + 1] = {
+                    name = template.name_shablon_valid .. " Val" .. i,
+                    model = template.validator_model_path or "models/props_lab/reciever01b.mdl",
+                    pos = Vector(x, y, z),
+                    ang = Angle(tonumber(template["val" .. i .. "_ang_p"]) or 0, tonumber(template["val" .. i .. "_ang_y"]) or 0, tonumber(template["val" .. i .. "_ang_r"]) or 0)
+                }
+            end
+        end
+        if #pending == 0 or #existing + #pending > 6 then
+            ply:ChatPrint("[Validator] Template is empty or exceeds the remaining slots.")
+            return
+        end
+        for _, entry in ipairs(pending) do
+            local ok, err = ValidatorSystem.AddValidator(ply, ent, entry)
+            if not ok then ply:ChatPrint("[Validator] Template stopped: " .. tostring(err)) break end
+        end
+        SendValidatorMenu(ply, ent)
+    end)
+else
+    net.Receive("validator_tool_open_gui", function()
+        local ent = net.ReadEntity()
+        local class = net.ReadString()
+        local vehicleName = net.ReadString()
+        local installedCount = net.ReadInt(16)
+        local maxCount = net.ReadInt(16)
+        local validators = net.ReadTable() or {}
+        if not IsValid(ent) then return end
+        ent._Validators = validators
+        OpenValidatorMenu(class, vehicleName, ent, installedCount, maxCount)
+    end)
+end
