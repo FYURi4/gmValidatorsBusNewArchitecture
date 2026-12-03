@@ -548,6 +548,68 @@ if CLIENT then
                 listHeader:SetTall(30)
                 listHeader:DockMargin(10, 10, 10, 5)
 
+
+                local addValidator = vgui.Create("DButton", contentPanel)
+                addValidator:SetText("ADD VALIDATOR")
+                addValidator:Dock(TOP)
+                addValidator:SetTall(34)
+                addValidator:DockMargin(10, 0, 10, 8)
+                addValidator.DoClick = function()
+                    local dialog = vgui.Create("DFrame")
+                    dialog:SetSize(700, 500)
+                    dialog:Center()
+                    dialog:SetTitle("Install validator")
+                    dialog:MakePopup()
+                    local preview = vgui.Create("DModelPanel", dialog)
+                    preview:SetPos(15, 40)
+                    preview:SetSize(260, 420)
+                    local function AddEntry(labelText, value, x, y, width)
+                        local label = vgui.Create("DLabel", dialog)
+                        label:SetText(labelText)
+                        label:SetPos(x, y)
+                        label:SizeToContents()
+                        local entry = vgui.Create("DTextEntry", dialog)
+                        entry:SetPos(x, y + 18)
+                        entry:SetSize(width or 110, 26)
+                        entry:SetText(tostring(value or 0))
+                        return entry
+                    end
+                    local nameEntry = AddEntry("Name", "Validator", 295, 55, 360)
+                    local modelEntry = AddEntry("Model path", "models/props_lab/reciever01b.mdl", 295, 110, 360)
+                    preview:SetModel(modelEntry:GetValue())
+                    function preview:LayoutEntity() return end
+                    modelEntry.OnEnter = function(self)
+                        if util.IsValidModel(self:GetValue()) then preview:SetModel(self:GetValue()) end
+                    end
+                    local px = AddEntry("Position X", 0, 295, 175, 110)
+                    local py = AddEntry("Position Y", 0, 420, 175, 110)
+                    local pz = AddEntry("Position Z", 0, 545, 175, 110)
+                    local ap = AddEntry("Angle P", 0, 295, 245, 110)
+                    local ay = AddEntry("Angle Y", 0, 420, 245, 110)
+                    local ar = AddEntry("Angle R", 0, 545, 245, 110)
+                    local place = vgui.Create("DButton", dialog)
+                    place:SetText("Install")
+                    place:SetPos(295, 330)
+                    place:SetSize(150, 36)
+                    place.DoClick = function()
+                        local function Number(entry) return tonumber(entry:GetValue()) end
+                        local x, y, z = Number(px), Number(py), Number(pz)
+                        local p, yaw, r = Number(ap), Number(ay), Number(ar)
+                        if not x or not y or not z or not p or not yaw or not r then
+                            Derma_Message("Position and angle values must be numeric.", "Validator", "OK")
+                            return
+                        end
+                        net.Start("validator_tool_install")
+                        net.WriteEntity(ent)
+                        net.WriteString(nameEntry:GetValue())
+                        net.WriteString(modelEntry:GetValue())
+                        net.WriteVector(Vector(x, y, z))
+                        net.WriteAngle(Angle(p, yaw, r))
+                        net.SendToServer()
+                        dialog:Close()
+                    end
+                end
+
                 local installedScroll = vgui.Create("DScrollPanel", contentPanel)
                 installedScroll:Dock(FILL)
                 installedScroll:DockMargin(10, 0, 10, 10)
@@ -1115,14 +1177,9 @@ if SERVER then
         local ent = net.ReadEntity()
         local name = net.ReadString()
         local model = net.ReadString()
+        local localPos = net.ReadVector()
+        local localAng = net.ReadAngle()
         if not IsValid(ent) or not IsValid(ply) or not ValidatorSystem then return end
-        local trace = ply:GetEyeTrace()
-        if trace.Entity ~= ent then
-            ply:ChatPrint("[Validator] Aim at the target vehicle to place a validator.")
-            return
-        end
-        local localPos = ent:WorldToLocal(trace.HitPos)
-        local localAng = ent:WorldToLocalAngles(trace.HitNormal:Angle())
         local ok, result = ValidatorSystem.AddValidator(ply, ent, {
             name = name, model = model, pos = localPos, ang = localAng
         })
