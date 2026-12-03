@@ -13,7 +13,7 @@ local REQUIRED_COLUMNS = {
 -- Helper: ensure table exists and has all columns
 local function ensureTable()
     -- Create table if missing
-    local _, err = sql.Query([[
+    local createResult = sql.Query([[
         CREATE TABLE IF NOT EXISTS ]] .. TABLE_SERVER .. [[ (
             name TEXT PRIMARY KEY,
             class TEXT NOT NULL,
@@ -23,16 +23,20 @@ local function ensureTable()
             timestamp INTEGER NOT NULL
         )
     ]])
-    if err then
-        print("[SVAS] ERROR creating table: " .. err)
+    if createResult == false then
+        print("[SVAS] ERROR creating table: " .. tostring(sql.LastError()))
         return false
     end
 
     -- Get existing columns
     local existing = sql.Query("PRAGMA table_info(" .. TABLE_SERVER .. ")")
-    if not existing then
-        print("[SVAS] WARNING: Could not read table_info – migration skipped.")
-        return true
+    if existing == false then
+        print("[SVAS] ERROR: Could not read table_info: " .. tostring(sql.LastError()))
+        return false
+    end
+    if not istable(existing) then
+        print("[SVAS] ERROR: Table metadata is unavailable.")
+        return false
     end
 
     local existingCols = {}
@@ -45,9 +49,9 @@ local function ensureTable()
         if not existingCols[colName] then
             local alterSQL = "ALTER TABLE " .. TABLE_SERVER .. " ADD COLUMN " ..
                              colName .. " " .. colDef.type .. " DEFAULT " .. colDef.default
-            local _, alterErr = sql.Query(alterSQL)
-            if alterErr then
-                print("[SVAS] Failed to add column '" .. colName .. "': " .. alterErr)
+            local alterResult = sql.Query(alterSQL)
+            if alterResult == false then
+                print("[SVAS] Failed to add column '" .. colName .. "': " .. tostring(sql.LastError()))
             else
                 print("[SVAS] Added missing column '" .. colName .. "'")
                 if colName == "name" then
@@ -60,8 +64,15 @@ local function ensureTable()
 end
 
 local function nameExists(name)
-    local res = sql.Query("SELECT name FROM " .. TABLE_SERVER .. " WHERE name = " .. sql.SQLStr(name))
-    return res and #res > 0
+    local res = sql.Query(
+        "SELECT name FROM " .. TABLE_SERVER ..
+        " WHERE LOWER(name) = " .. sql.SQLStr(string.lower(name)) .. " LIMIT 1"
+    )
+    if res == false then
+        print("[SVAS] ERROR checking duplicate name: " .. tostring(sql.LastError()))
+        return nil
+    end
+    return istable(res) and #res > 0
 end
 
 -- Функция для поиска трейлера по заспавненному транспорту (глобальная)
@@ -136,8 +147,22 @@ function ulx.addagreelist(calling_ply, name, class, trailer_class, validators)
         return
     end
 
+    if not isstring(name) or string.Trim(name) == "" or #name > 64 then
+        ULib.tsayError(calling_ply, "Invalid vehicle name.", true)
+        return
+    end
+    if not isstring(class) or string.Trim(class) == "" or #class > 128 then
+        ULib.tsayError(calling_ply, "Invalid vehicle class.", true)
+        return
+    end
+
     -- Проверка на существование имени (регистронезависимо)
-    if nameExists(name) then
+    local exists = nameExists(name)
+    if exists == nil then
+        ULib.tsayError(calling_ply, "Database error while checking the vehicle name.", true)
+        return
+    end
+    if exists then
         ULib.tsayError(calling_ply, "An entry with the name \"" .. name .. "\" already exists.", true)
         return
     end
@@ -155,8 +180,7 @@ function ulx.addagreelist(calling_ply, name, class, trailer_class, validators)
         end
     end
 
-    local valid = tonumber(validators) or 0
-    if valid < 0 then valid = 0 end
+    local valid = math.Clamp(math.floor(tonumber(validators) or 0), 0, 6)
 
     local sName = sql.SQLStr(name)
     local sClass = sql.SQLStr(class)
@@ -167,8 +191,9 @@ function ulx.addagreelist(calling_ply, name, class, trailer_class, validators)
     local q = "INSERT INTO " .. TABLE_SERVER ..
               " (name, class, trailer_class, value_valid, player_added, timestamp) VALUES (" ..
               sName .. ", " .. sClass .. ", " .. sTrailer .. ", " .. valid .. ", " .. sPlayer .. ", " .. stamp .. ")"
-    local _, err = sql.Query(q)
-    if err then
+    local insertResult = sql.Query(q)
+    if insertResult == false then
+        local err = tostring(sql.LastError())
         ULib.tsayError(calling_ply, "Database error: " .. err, true)
         print("[SVAS] addagreelist error: " .. err)
         return
@@ -185,7 +210,11 @@ function ulx.readagreelist(calling_ply, name)
     end
 
     local rows = sql.Query("SELECT * FROM " .. TABLE_SERVER)
-    if not rows or #rows == 0 then
+    if rows == false then
+        ULib.tsayError(calling_ply, "Database error: " .. tostring(sql.LastError()), true)
+        return
+    end
+    if not istable(rows) or #rows == 0 then
         ULib.tsay(calling_ply, "The agree list is empty.", true)
         print("[SVAS] Agree list is empty.")
         return
@@ -240,8 +269,9 @@ function ulx.rmagreelist(calling_ply, class_or_name)
     local deleteQuery = "DELETE FROM " .. TABLE_SERVER ..
                         " WHERE LOWER(name) = " .. sql.SQLStr(searchLower) ..
                         " OR LOWER(class) = " .. sql.SQLStr(searchLower)
-    local _, err = sql.Query(deleteQuery)
-    if err then
+    local deleteResult = sql.Query(deleteQuery)
+    if deleteResult == false then
+        local err = tostring(sql.LastError())
         ULib.tsayError(calling_ply, "Failed to remove entries: " .. err, true)
         print("[SVAS] rmagreelist error: " .. err)
         return
