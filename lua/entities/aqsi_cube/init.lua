@@ -7,16 +7,14 @@ function ENT:Initialize()
     self:SetModel('models/gemc/aqsi_cube/aqsi_cube.mdl')
     self:SetSolid(SOLID_VPHYSICS)
     self:SetUseType(SIMPLE_USE)
-    self:EntIndex()
-    self.textureGroup1 = "gemc/aqsi_cube/Validator_Agree"
-    self.textureGroup2 = "gemc/aqsi_cube/Validator_Denait"
-    self.sound1 = "gemc/aqsi_cube/Agree.mp3"
-    self.sound2 = "gemc/aqsi_cube/Denait.mp3"
+        self.textureGroup1 = "gemc/aqsi_cube/validator_agree"
+    self.textureGroup2 = "gemc/aqsi_cube/validator_denait"
+    self.sound1 = "gemc/aqsi_cube/agree.mp3"
+    self.sound2 = "gemc/aqsi_cube/denait.mp3"
     self.originalMaterial = self:GetMaterial() or ""
     self.isProcessing = false
     self.showTime = false
     self.timeEnd = 0
-    local originalNetReceive = net.Receive
 end
 
 function ENT:Use(activator, caller)
