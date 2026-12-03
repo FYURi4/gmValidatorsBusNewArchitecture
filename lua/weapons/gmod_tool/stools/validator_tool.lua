@@ -1264,3 +1264,4 @@ if SERVER then
         end
         SendValidatorMenu(ply, ent)
     end)
+end
