@@ -9,6 +9,7 @@ VS.MaxValidators = 6
 VS.MaxModelLength = 180
 VS.MaxNameLength = 48
 VS.StorageTable = "validator_system_placements"
+VS._trackedVehicles = VS._trackedVehicles or setmetatable({}, {__mode = "k"})
 
 local function SafeString(value, maxLength)
     if not isstring(value) then return nil end
@@ -132,6 +133,7 @@ local function RefreshVisuals(ent)
     if not IsValid(ent) then return end
     RemoveVisuals(ent)
     ent._ValidatorVisuals = {}
+    VS._trackedVehicles[ent] = true
     local powered = BatteryEnabled(ent)
     for index, entry in ipairs(ent._Validators or {}) do
         local visual = ents.Create("prop_dynamic")
@@ -254,6 +256,7 @@ end
 function VS.SetPermission(ply, ent, id, targetSteamID, right, enabled)
     if not IsValid(ply) or not IsValid(ent) or not isstring(targetSteamID) or #targetSteamID > 32 then return false end
     if right ~= "edit" and right ~= "delete" then return false end
+    if not string.match(targetSteamID, "^STEAM_%d:%d:%d+$") then return false end
     for _, entry in ipairs(ent._Validators or {}) do
         if entry.id == id then
             if entry.owner ~= ply:SteamID() and not ply:IsSuperAdmin() then return false end
@@ -285,12 +288,14 @@ hook.Add("Think", "ValidatorSystem_BatterySync", function()
     VS._nextBatteryCheck = VS._nextBatteryCheck or 0
     if CurTime() < VS._nextBatteryCheck then return end
     VS._nextBatteryCheck = CurTime() + 0.5
-    for _, ent in ipairs(ents.GetAll()) do
-        if IsValid(ent) and ent._ValidatorVisuals then
+    for ent in pairs(VS._trackedVehicles) do
+        if not IsValid(ent) then
+            VS._trackedVehicles[ent] = nil
+        else
             local powered = BatteryEnabled(ent)
             if ent._ValidatorPowerState ~= powered then
                 ent._ValidatorPowerState = powered
-                for _, visual in pairs(ent._ValidatorVisuals) do
+                for _, visual in pairs(ent._ValidatorVisuals or {}) do
                     if IsValid(visual) then visual:SetNoDraw(not powered) end
                 end
             end
