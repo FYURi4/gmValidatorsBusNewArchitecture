@@ -257,13 +257,14 @@ else
         local allowed = net.ReadBool()
         local vehicleClass = net.ReadString()
         local vehicleName = net.ReadString()
-
+        local validatorCount = net.ReadInt(16)
         if not IsValid(ent) then return end
 
         LocalPlayer().ValidatorTarget = ent
         LocalPlayer().ValidatorAllowed = allowed
         LocalPlayer().ValidatorClass = vehicleClass
         LocalPlayer().ValidatorName = vehicleName
+        LocalPlayer().ValidatorCount = validatorCount
         LocalPlayer().ValidatorAlpha = 255
         LocalPlayer().ValidatorLastSeen = CurTime()
     end)
@@ -273,6 +274,7 @@ else
         LocalPlayer().ValidatorAllowed = nil
         LocalPlayer().ValidatorClass = nil
         LocalPlayer().ValidatorName = nil
+        LocalPlayer().ValidatorCount = nil
         LocalPlayer().ValidatorLastSeen = CurTime()
     end)
 end
@@ -298,7 +300,7 @@ if CLIENT then
         local classText = class or "unknown_class"
         local subText = allowed and "ALLOWED FOR VALIDATORS" or "NOT ALLOWED FOR VALIDATORS"
         local nameText = (allowed and name and name ~= "" and name ~= "Not found") and name or nil
-        local countText = allowed and "Validators: 0 / 6" or nil
+        local countText = allowed and ("Validators: " .. tostring(ply.ValidatorCount or 0) .. " / 6") or nil
 
         local maxW = 0
         local function GetWidth(font, text)
