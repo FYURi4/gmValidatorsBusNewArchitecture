@@ -43,6 +43,17 @@ local function IsAllowedVehicle(ent)
     ) ~= nil
 end
 
+local function GetMaxValidators(ent)
+    if not IsValid(ent) then return 0 end
+    local class = sql.SQLStr(ent:GetClass())
+    local row = sql.QueryRow(
+        "SELECT value_valid FROM svas_agreelist WHERE class = " .. class ..
+        " OR trailer_class = " .. class .. " LIMIT 1"
+    )
+    if not row then return VS.MaxValidators end
+    return math.Clamp(math.floor(tonumber(row.value_valid) or VS.MaxValidators), 0, VS.MaxValidators)
+end
+
 local function NormalizeEntry(entry)
     if not istable(entry) then return nil end
     local name = SafeString(entry.name, VS.MaxNameLength) or "Validator"
@@ -202,7 +213,7 @@ function VS.AddValidator(ply, ent, data)
     local key = VehicleKey(ent)
     if not key then return false, "Only map-created vehicles can currently be saved persistently." end
     ent._Validators = ent._Validators or {}
-    if #ent._Validators >= VS.MaxValidators then return false, "Maximum validator count reached." end
+    if #ent._Validators >= GetMaxValidators(ent) then return false, "Maximum validator count reached." end
     local entry = NormalizeEntry(data)
     if not entry then return false, "Invalid model or placement data." end
     entry.owner = ply:SteamID()
