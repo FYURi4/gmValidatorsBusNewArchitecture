@@ -1,34 +1,43 @@
-/*BUS VALIDATOR SYSTEM*\
-Аддон Bus Validator System - добавляет автоматическую систему для оплаты проезда пассажирами. Аппарат для оплаты проезда крепится на поручень. Для использования валидатора нужно использовать транспортную или банковскую карточку, приложите карту к экрану. При успешной оплате проезда появится надпись "Проезд оплачен" и стоимость проезда, при не удачной оплате проезда появится надпись "Ошибка проезд не оплачен". При не удачной оплате приложите карту еще раз или воспользуйтесь другим способом оплаты проезда.
+# Bus Validator System
 
-Взаимодействие с валидатором в Garry's Mod:
-- Установите валидатор на троллейбусе.
-- Возьмите транспортную карту, подойдите к валидатору и нажимайте кнопку "E", до успешной оплаты проезда.
+Аддон добавляет валидаторы оплаты проезда для Garry's Mod. Поддерживаются модели:
 
-Реализована синхронизация с выбранными маршрутами.
+- `aqsi_cube`
+- `bm20`
 
-Модели валидаторов:
--AQSI_CUBE
--BM20
+Для оплаты игроку нужно взять оружие транспортной карты (`transport_card`), подойти к валидатору и нажать **E**.
 
-Весь добавленный транспорт находится по пути sv.db > svas_agreelist
+## Установка
 
-Для управления таблицами [*.db] рекомендуется использовать программное обеспечение SQLite.
+Скопируйте папку аддона в `garrysmod/addons/bus_validator_system`. Модели, материалы и звуки должны сохранять исходную структуру каталогов.
 
-## Validator system overhaul (branch `feat/validator-system-overhaul`)
+## Регистрация транспорта
 
-- Validator models are created as child props of the configured vehicle and use vehicle-local position and angles.
-- The tool provides a model preview and numeric position/rotation editing.
-- Each validator records its creator. By default, only that creator can edit or delete it.
-- The creator can independently grant or revoke edit and delete permissions by SteamID. Server-side checks remain authoritative; only the creator can delegate or revoke these rights.
-- Placement data and permissions are stored in SQLite. Map-created vehicles are restored by map name and `MapCreationID`.
-- For Trolleybus System vehicles, the integration checks `vehicle:GetSystem("AccumulatorBattery"):IsActive()`; validator models are hidden while the accumulator is inactive and shown when it is active.
-- Vehicle classes still need to be registered with `ulx addvalidatorvehicle`.
+Список разрешённого транспорта хранится в SQLite-таблице `svas_agreelist`.
 
-### Persistence limitation
+ULX-команды доступны суперадминистраторам:
 
-Dynamically spawned vehicles generally do not have a stable map creation ID. The current storage layer deliberately refuses persistent placement on those entities instead of associating data with an entity index that can point to a different vehicle after a restart. A stable vehicle identifier must be supplied by the vehicle addon (or its own save/restore mechanism) before persistent placement can safely support those vehicles.
+- `ulx addagreelist <name> <vehicle_class> <trailer_class|nil> <max_validators>` — добавить транспорт. Если трейлера нет, укажите `nil`; команда попробует определить его автоматически.
+- `ulx readagreelist` — вывести список зарегистрированного транспорта.
+- `ulx rmagreelist <name_or_class>` — удалить запись по названию или классу.
 
-### Validation status
+## Инструмент размещения
 
-This branch has been updated through the GitHub API. It still requires in-game Garry's Mod testing for stool UI behavior, model parenting, SQLite restore, permission edge cases, and battery state transitions.
+Инструмент находится в разделе **Инструмент Валидатора**. Сервер проверяет права суперадминистратора, регистрацию класса транспорта и расстояние до транспорта (не более 256 игровых единиц).
+
+Размещение сохраняется в SQLite-таблицу `svas_legacy_validator_placements` по паре имя карты + `MapCreationID`. Поэтому постоянное сохранение работает только для объектов транспорта, размещённых непосредственно на карте и имеющих стабильный `MapCreationID`. Динамически созданные транспортные средства пока не поддерживаются для постоянного сохранения.
+
+## Текущее состояние архитектуры
+
+Файл `lua/autorun/server/sv_validator_system.lua` содержит отдельный экспериментальный API с владельцами и разрешениями. На данный момент он **не подключён к интерфейсу инструмента размещения**. Фактически используемый инструмент работает через `svas_legacy_validator_placements` и ограничен правами суперадминистратора. Делегирование прав владельцем и интеграция состояния аккумулятора пока не считаются реализованными функциями.
+
+## Проверка
+
+Изменения кода и структуры проверены статически. Перед использованием на рабочем сервере необходимы игровые тесты:
+
+- загрузка аддона без Lua-ошибок;
+- размещение и редактирование обоих типов валидаторов;
+- восстановление размещений после смены карты и перезапуска сервера;
+- работа с прицепами;
+- проверка отказа в доступе для обычных игроков;
+- отображение материалов и воспроизведение звуков.
