@@ -1,7 +1,7 @@
 VertexLitGeneric
 {
-	"$basetexture" "gemc/bm20/BM20_Validator_Agree"
-	$bumpmap "gemc/bm20/VR_BM20_TR_NL"
+	"$basetexture" "gemc/bm20/bm20_validator_agree"
+	$bumpmap "gemc/bm20/vr_bm20_tr_nl"
 	$surfaceprop Metal
 	$ssbump 1
 
