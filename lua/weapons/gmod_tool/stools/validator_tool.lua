@@ -787,9 +787,9 @@ if SERVER then
             " (vehicle_key, vehicle_class, map_name, payload, updated_at) VALUES (" ..
             sql.SQLStr(key) .. ", " .. sql.SQLStr(ent:GetClass()) .. ", " ..
             sql.SQLStr(game.GetMap()) .. ", " .. sql.SQLStr(payload) .. ", " .. os.time() .. ")"
-        sql.Query(query)
+        local queryResult = sql.Query(query)
         local err = sql.LastError()
-        if err and err ~= "" then
+        if queryResult == false or (err and err ~= "") then
             ErrorNoHalt("[SVAS] Failed to save validator placements: " .. tostring(err) .. "\n")
             return false
         end
