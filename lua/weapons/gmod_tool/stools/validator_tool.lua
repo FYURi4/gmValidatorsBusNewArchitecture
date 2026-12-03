@@ -960,8 +960,9 @@ if CLIENT then
         local vehicle_name = net.ReadString()
         local installed_count = net.ReadInt(16)
         local max_count = net.ReadInt(16)
-
-        ent._Validators = ent._Validators or {}
+        local validators = net.ReadTable() or {}
+        if not IsValid(ent) then return end
+        ent._Validators = validators
         OpenValidatorMenu(class, vehicle_name, ent, installed_count, max_count)
     end)
 end
@@ -1092,16 +1093,3 @@ if SERVER then
         end
         SendValidatorMenu(ply, ent)
     end)
-else
-    net.Receive("validator_tool_open_gui", function()
-        local ent = net.ReadEntity()
-        local class = net.ReadString()
-        local vehicleName = net.ReadString()
-        local installedCount = net.ReadInt(16)
-        local maxCount = net.ReadInt(16)
-        local validators = net.ReadTable() or {}
-        if not IsValid(ent) then return end
-        ent._Validators = validators
-        OpenValidatorMenu(class, vehicleName, ent, installedCount, maxCount)
-    end)
-end
