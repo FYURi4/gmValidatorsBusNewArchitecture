@@ -685,7 +685,7 @@ if CLIENT then
             if name == "" or #name > 48 then status:SetText("Введите название (до 48 символов).") return end
             local validators = SerializeTemplateValidators(CURRENT_VALIDATORS or {})
             if #validators == 0 then status:SetText("На транспорте нет валидаторов.") return end
-            local id = util.CRC(string.lower(MAIN_VEHICLE:GetClass()) .. ":" .. name .. ":" .. tostring(os.time()))
+            local id = util.CRC(string.lower(MAIN_VEHICLE:GetClass()) .. ":" .. name .. ":" .. tostring(os.time()) .. ":" .. tostring(SysTime()) .. ":" .. tostring(math.random()))
             local template = {
                 version = 1,
                 name = name,
@@ -1635,6 +1635,7 @@ if SERVER then
     end
 
     net.Receive("svas_templates_list", function(_, ply)
+        if not IsValid(ply) or not ply:IsAdmin() then return end
         local vehicleClass = net.ReadString()
         if not isstring(vehicleClass) or #vehicleClass > 128 then return end
         SendServerTemplates(ply, vehicleClass)
