@@ -35,23 +35,30 @@ local function Query(sqlText)
 end
 
 local function IsAllowedVehicle(ent)
-    if not IsValid(ent) then return false end
-    if not sql.TableExists("ulx_validators_vehicles") then return false end
-    return sql.QueryRow("SELECT vehicle_class FROM ulx_validators_vehicles WHERE vehicle_class = " .. sql.SQLStr(ent:GetClass())) ~= nil
+    if not IsValid(ent) or not sql.TableExists("svas_agreelist") then return false end
+    local class = sql.SQLStr(ent:GetClass())
+    return sql.QueryRow(
+        "SELECT class FROM svas_agreelist WHERE class = " .. class ..
+        " OR trailer_class = " .. class .. " LIMIT 1"
+    ) ~= nil
 end
 
 local function NormalizeEntry(entry)
     if not istable(entry) then return nil end
     local name = SafeString(entry.name, VS.MaxNameLength) or "Validator"
     local model = SafeString(entry.model, VS.MaxModelLength)
-    if not model or not string.StartWith(string.lower(model), "models/") or not util.IsValidModel(model) then return nil end
+    local allowedModels = {
+        ["models/gemc/aqsi_cube/aqsi_cube.mdl"] = true,
+        ["models/gemc/bm20/bm20.mdl"] = true
+    }
+    if not model or not allowedModels[string.lower(model)] or not util.IsValidModel(model) then return nil end
 
     local pos = isvector(entry.pos) and entry.pos or Vector(0, 0, 0)
     local ang = isangle(entry.ang) and entry.ang or Angle(0, 0, 0)
     local permissions = {}
     if istable(entry.permissions) then
         for steamID, rights in pairs(entry.permissions) do
-            if isstring(steamID) and #steamID <= 32 and istable(rights) then
+            if isstring(steamID) and #steamID <= 32 and string.match(steamID, "^STEAM_%d:%d:%d+$") and istable(rights) then
                 permissions[steamID] = {
                     edit = rights.edit == true,
                     delete = rights.delete == true
@@ -136,23 +143,18 @@ local function RefreshVisuals(ent)
     VS._trackedVehicles[ent] = true
     local powered = BatteryEnabled(ent)
     for index, entry in ipairs(ent._Validators or {}) do
-        local visual = ents.Create("prop_dynamic")
+        local entityClass = string.find(string.lower(entry.model), "/bm20/") and "bm20" or "aqsi_cube"
+        local visual = ents.Create(entityClass)
         if IsValid(visual) then
-            visual:SetModel(entry.model)
             visual:SetPos(ent:LocalToWorld(entry.pos))
             visual:SetAngles(ent:LocalToWorldAngles(entry.ang))
-            visual:SetParent(ent)
-            visual:SetLocalPos(entry.pos)
-            visual:SetLocalAngles(entry.ang)
-            visual:SetSolid(SOLID_NONE)
-            visual:SetMoveType(MOVETYPE_NONE)
-            visual:SetNotSolid(true)
-            visual:SetNoDraw(not powered)
             visual:Spawn()
             visual:Activate()
+            visual:SetMoveType(MOVETYPE_NONE)
             visual:SetParent(ent)
             visual:SetLocalPos(entry.pos)
             visual:SetLocalAngles(entry.ang)
+            visual:SetNoDraw(not powered)
             ent._ValidatorVisuals[index] = visual
         end
     end
@@ -195,7 +197,7 @@ function VS.CanDelete(ply, entry)
 end
 
 function VS.AddValidator(ply, ent, data)
-    if not IsValid(ply) or not IsValid(ent) or not IsAllowedVehicle(ent) then return false, "Invalid or unsupported vehicle." end
+    if not IsValid(ply) or not ply:IsPlayer() or not IsValid(ent) or not IsAllowedVehicle(ent) then return false, "Invalid or unsupported vehicle." end
     if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return false, "You are too far away." end
     local key = VehicleKey(ent)
     if not key then return false, "Only map-created vehicles can currently be saved persistently." end
@@ -217,7 +219,7 @@ function VS.AddValidator(ply, ent, data)
 end
 
 function VS.UpdateValidator(ply, ent, id, data)
-    if not IsValid(ply) or not IsValid(ent) or not IsAllowedVehicle(ent) then return false, "Invalid vehicle." end
+    if not IsValid(ply) or not ply:IsPlayer() or not IsValid(ent) or not IsAllowedVehicle(ent) then return false, "Invalid vehicle." end
     if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return false, "You are too far away." end
     ent._Validators = ent._Validators or {}
     for index, current in ipairs(ent._Validators) do
@@ -237,7 +239,7 @@ function VS.UpdateValidator(ply, ent, id, data)
 end
 
 function VS.RemoveValidator(ply, ent, id)
-    if not IsValid(ply) or not IsValid(ent) then return false, "Invalid vehicle." end
+    if not IsValid(ply) or not ply:IsPlayer() or not IsValid(ent) or not IsAllowedVehicle(ent) then return false, "Invalid vehicle." end
     if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return false, "You are too far away." end
     ent._Validators = ent._Validators or {}
     for index, entry in ipairs(ent._Validators) do
@@ -254,7 +256,9 @@ function VS.RemoveValidator(ply, ent, id)
 end
 
 function VS.SetPermission(ply, ent, id, targetSteamID, right, enabled)
-    if not IsValid(ply) or not IsValid(ent) or not isstring(targetSteamID) or #targetSteamID > 32 then return false end
+    if not IsValid(ply) or not ply:IsPlayer() or not IsValid(ent) or not IsAllowedVehicle(ent) then return false end
+    if ply:GetPos():DistToSqr(ent:GetPos()) > 256 * 256 then return false end
+    if not isstring(targetSteamID) or #targetSteamID > 32 then return false end
     if right ~= "edit" and right ~= "delete" then return false end
     if not string.match(targetSteamID, "^STEAM_%d:%d:%d+$") then return false end
     for _, entry in ipairs(ent._Validators or {}) do
